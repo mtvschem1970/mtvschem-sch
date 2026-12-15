@@ -1022,7 +1022,13 @@ function empLevel(eid) {
 }
 const tierOf = (lv) => (lv >= 10 ? "t4" : lv >= 7 ? "t3" : lv >= 4 ? "t2" : "t1");
 const lvBadge = (L) => `<span class="lv ${tierOf(L.lv)}" title="${esc(L.title)} · ออกงาน ${L.days} วัน"><small>LV</small>${L.lv}</span>`;
-const avatar = (e, cls = "") => `<span class="avatar ${cls}">${safeUrl(e.photoUrl) ? `<img src="${esc(safeUrl(e.photoUrl))}" alt="">` : esc((e.name || "?").replace(/^(นาย|นางสาว|นาง)/, "").trim().charAt(0))}</span>`;
+// ลิงก์แชร์ของ Google Drive (…/file/d/ID/view) ใช้เป็นรูปตรง ๆ ไม่ได้ → แปลงเป็นลิงก์รูปย่อให้อัตโนมัติ (ไฟล์ต้องแชร์แบบ "ทุกคนที่มีลิงก์")
+const photoSrc = (u) => {
+  const url = safeUrl(u);
+  const m = url.match(/drive\.google\.com\/(?:file\/d\/|open\?id=|uc\?(?:[^#]*&)?id=)([\w-]+)/);
+  return m ? `https://drive.google.com/thumbnail?id=${m[1]}&sz=w400` : url;
+};
+const avatar = (e, cls = "") => `<span class="avatar ${cls}">${safeUrl(e.photoUrl) ? `<img src="${esc(photoSrc(e.photoUrl))}" alt="">` : esc((e.name || "?").replace(/^(นาย|นางสาว|นาง)/, "").trim().charAt(0))}</span>`;
 function viewEmployees() {
   view.innerHTML = `
     <div class="page-head"><h1>พนักงาน</h1>${can.admin() ? `<a class="btn primary" href="#/employee/new">+ เพิ่มพนักงาน</a>` : ""}</div>
