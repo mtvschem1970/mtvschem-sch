@@ -21,8 +21,8 @@
       <div class="login-logo">VS</div>
       <h1>MTVSCHEM SCH</h1>
       <p class="muted">ระบบแผนงานทีมช่าง — กรุณาเข้าสู่ระบบ</p>
-      <label>อีเมล
-        <input type="email" name="email" required autocomplete="username" inputmode="email">
+      <label>ชื่อผู้ใช้
+        <input type="text" name="email" required autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false">
       </label>
       <label>รหัสผ่าน
         <input type="password" name="password" required autocomplete="current-password">
@@ -41,6 +41,7 @@
         <a class="brand" href="#/jobs">MTVSCHEM SCH <span id="modeBadge" class="badge-demo" hidden>โหมดทดลอง</span></a>
         <div class="user-box">
           <span id="userName" class="user-name"></span>
+          <button id="pwBtn" class="btn ghost sm" type="button">รหัสผ่าน</button>
           <button id="logoutBtn" class="btn ghost sm" type="button">ออกจากระบบ</button>
         </div>
       </div>
@@ -51,6 +52,7 @@
         <a href="#/announcements" data-nav="announcements"><svg class="ico" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 9v6h3l6 4V5L8 9H5z"/><path d="M17.5 9a4 4 0 0 1 0 6"/></svg><span>ประกาศ</span></a>
         <a href="#/employees" data-nav="employees"><svg class="ico" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.3 2.7-5.5 6-5.5s6 2.2 6 5.5"/><path d="M16 5.2a3 3 0 0 1 0 5.6M18 14.8c1.8.7 3 2.4 3 5.2"/></svg><span>พนักงาน</span></a>
         <a href="#/trainings" data-nav="trainings"><svg class="ico" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3V4z"/><path d="M8 17h11"/></svg><span>สถานะการอบรม</span></a>
+        <a href="#/users" data-nav="users" data-admin hidden><svg class="ico" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="3.5"/><path d="M5 20c0-3.5 3-6 7-6s7 2.5 7 6"/></svg><span>ผู้ใช้งาน</span></a>
       </nav>
     </header>
     <main id="view" class="view"></main>

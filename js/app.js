@@ -111,12 +111,15 @@ async function saveJob(id, data) {
   return item.id;
 }
 /* ================================================================ auth / boot */
+// ล็อกอินด้วย "ชื่อผู้ใช้ + รหัสผ่าน": Firebase ต้องการรูปแบบอีเมล จึงต่อท้ายชื่อผู้ใช้ด้วยโดเมนภายในให้อัตโนมัติ (ผู้ใช้ไม่ต้องรู้)
+const LOGIN_DOMAIN = "@mtvschem.local";
+const toLoginId = (v) => { v = v.trim().toLowerCase(); return v.includes("@") ? v : v + LOGIN_DOMAIN; };
 const AUTH_ERR = {
-  "auth/invalid-credential": "อีเมลหรือรหัสผ่านไม่ถูกต้อง",
-  "auth/invalid-login-credentials": "อีเมลหรือรหัสผ่านไม่ถูกต้อง",
-  "auth/wrong-password": "อีเมลหรือรหัสผ่านไม่ถูกต้อง",
-  "auth/user-not-found": "อีเมลหรือรหัสผ่านไม่ถูกต้อง",
-  "auth/invalid-email": "รูปแบบอีเมลไม่ถูกต้อง",
+  "auth/invalid-credential": "ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง",
+  "auth/invalid-login-credentials": "ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง",
+  "auth/wrong-password": "ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง",
+  "auth/user-not-found": "ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง",
+  "auth/invalid-email": "รูปแบบชื่อผู้ใช้ไม่ถูกต้อง (ใช้ตัวอักษรอังกฤษ/ตัวเลข ไม่เว้นวรรค)",
   "auth/too-many-requests": "ลองผิดหลายครั้งเกินไป กรุณารอสักครู่",
   "auth/network-request-failed": "เชื่อมต่ออินเทอร์เน็ตไม่ได้",
   "auth/user-disabled": "บัญชีนี้ถูกระงับ",
@@ -126,19 +129,15 @@ function showLoginError(msg) { const p = $("#loginError"); p.textContent = msg |
 $("#loginForm").addEventListener("submit", async (e) => {
   e.preventDefault();
   const f = e.target, btn = $("button[type=submit]", f);
-  const email = f.email.value.trim(), pw = f.password.value;
-  if (!email || !pw) return showLoginError("กรุณากรอกอีเมลและรหัสผ่าน");
+  const email = toLoginId(f.email.value), pw = f.password.value;
+  if (!f.email.value.trim() || !pw) return showLoginError("กรุณากรอกชื่อผู้ใช้และรหัสผ่าน");
   showLoginError(""); btn.disabled = true; btn.textContent = "กำลังเข้าสู่ระบบ…";
   try { await api.login(email, pw); f.password.value = ""; }
   catch (ex) { showLoginError(AUTH_ERR[ex.code] || "เข้าสู่ระบบไม่สำเร็จ (" + (ex.code || ex.message) + ")"); }
   finally { btn.disabled = false; btn.textContent = "เข้าสู่ระบบ"; }
 });
-$("#forgotBtn").addEventListener("click", async () => {
-  const email = $("#loginForm").email.value.trim();
-  if (!email) return showLoginError("กรอกอีเมลก่อน แล้วกด “ลืมรหัสผ่าน?” อีกครั้ง");
-  try { await api.resetPassword(email); showLoginError(""); toast("ส่งลิงก์ตั้งรหัสผ่านใหม่ไปที่อีเมลแล้ว (ถ้ามีบัญชีนี้)"); }
-  catch (ex) { showLoginError(AUTH_ERR[ex.code] || "ส่งอีเมลไม่สำเร็จ"); }
-});
+$("#pwBtn").addEventListener("click", openChangePassword);
+$("#forgotBtn").addEventListener("click", () => showLoginError("ลืมรหัสผ่าน กรุณาติดต่อผู้ดูแลระบบเพื่อตั้งรหัสผ่านใหม่"));
 $("#logoutBtn").addEventListener("click", () => api.logout());
 
 if (MODE === "demo") {
@@ -167,6 +166,7 @@ api.onAuthChange(async (user, err) => {
   $("#login").hidden = true; $("#app").hidden = false;
   $("#userName").textContent = `${user.name} · ${ROLES[user.role] || user.role}`;
   $$("[data-editor]").forEach((a) => (a.hidden = !can.edit()));
+  $$("[data-admin]").forEach((a) => (a.hidden = !can.admin()));
   view.innerHTML = `<div class="empty">กำลังโหลดข้อมูล…</div>`;
   try { await loadAll(); }
   catch (e) {
@@ -191,6 +191,7 @@ const routes = [
   [/^#\/employee\/([^/]+)$/, viewEmployeeDetail, "employees"],
   [/^#\/employee\/([^/]+)\/edit$/, viewEmployeeForm, "employees"],
   [/^#\/trainings$/, viewTrainings, "trainings"],
+  [/^#\/users$/, viewUsers, "users"],
 ];
 function cleanup() {
   if (calendar) { calDate = calendar.getDate(); calendar.destroy(); calendar = null; }
@@ -1110,6 +1111,81 @@ function viewEmployeeForm(id) {
   });
 }
 
+/* ================================================================ 7) ผู้ใช้งาน (เฉพาะผู้ดูแลระบบ) */
+const USER_ERR = {
+  EMAIL_EXISTS: "ชื่อผู้ใช้นี้มีอยู่แล้ว", WEAK_PASSWORD: "รหัสผ่านสั้นเกินไป (อย่างน้อย 6 ตัว)",
+  "auth/wrong-password": "รหัสผ่านเดิมไม่ถูกต้อง", "auth/invalid-credential": "รหัสผ่านเดิมไม่ถูกต้อง", "auth/weak-password": "รหัสผ่านใหม่สั้นเกินไป (อย่างน้อย 6 ตัว)",
+};
+const userErr = (e) => USER_ERR[e.code] || USER_ERR[String(e.message).split(" ")[0]] || (e.code || e.message);
+async function viewUsers() {
+  if (!can.admin()) return denied();
+  view.innerHTML = `<div class="empty">กำลังโหลด…</div>`;
+  let users;
+  try { users = await api.list("users"); } catch (e) { view.innerHTML = `<div class="panel empty">โหลดรายชื่อผู้ใช้ไม่สำเร็จ (${esc(e.code || e.message)})</div>`; return; }
+  users.sort((a, b) => (a.username || "").localeCompare(b.username || ""));
+  const empName = (id) => findEmp(id)?.name || "";
+  view.innerHTML = `
+    <div class="page-head"><h1>ผู้ใช้งานระบบ</h1><button class="btn primary" id="uAdd">+ เพิ่มผู้ใช้</button></div>
+    <div class="panel">
+      ${users.map((u) => `
+        <div class="emp-row" style="justify-content:space-between;gap:10px;flex-wrap:wrap">
+          <div><b>${esc(u.name || "-")}</b> <span class="muted">(${esc(u.username || u.id)})</span>
+            <div class="muted">${esc(ROLES[u.role] || u.role)}${u.employeeId && empName(u.employeeId) ? " · " + esc(empName(u.employeeId)) : ""}${u.active === false ? ' · <b style="color:var(--bad)">ปิดการใช้งาน</b>' : ""}</div></div>
+          <button class="btn sm" data-edit="${esc(u.id)}">แก้ไข</button>
+        </div>`).join("") || `<div class="empty">ยังไม่มีผู้ใช้</div>`}
+    </div>
+    <p class="muted" style="margin-top:10px">ลืมรหัสผ่าน: ตั้งรหัสใหม่ได้ที่ Firebase Console → Authentication → Users → เมนูสามจุดของผู้ใช้ → Reset password</p>`;
+  const roleOpts = (sel) => Object.entries(ROLES).map(([k, v]) => opt(k, v, sel)).join("");
+  const empOpts = (sel) => `<option value="">— ไม่ผูกกับพนักงาน —</option>` + activeEmps().map((e) => opt(e.id, e.name, sel)).join("");
+  function form(u) {
+    const isNew = !u, self = u && u.id === state.user.uid;
+    const c = openModal(`<h2>${isNew ? "เพิ่มผู้ใช้" : "แก้ไขผู้ใช้"}</h2>
+      <form id="uForm" class="jf" style="max-width:none">
+        <label>ชื่อผู้ใช้ (สำหรับล็อกอิน)<input name="username" value="${esc(u?.username || "")}" ${isNew ? "" : "disabled"} required pattern="[A-Za-z0-9._\\-]+" autocapitalize="none" autocomplete="off" placeholder="เช่น somchai"></label>
+        ${isNew ? `<label>รหัสผ่าน (อย่างน้อย 6 ตัว)<input name="password" type="text" required minlength="6" autocomplete="off"></label>` : ""}
+        <label>ชื่อที่แสดง<input name="name" value="${esc(u?.name || "")}" required></label>
+        <label>สิทธิ์ (role)<select name="role" ${self ? "disabled" : ""}>${roleOpts(u?.role || "staff")}</select></label>
+        <label>ผูกกับพนักงาน (สำหรับ role ช่าง)<select name="employeeId">${empOpts(u?.employeeId)}</select></label>
+        ${isNew || self ? "" : `<label class="chk"><input type="checkbox" name="active" ${u.active === false ? "" : "checked"}> เปิดใช้งานบัญชี</label>`}
+        <div class="muted" style="font-size:.85rem">แอดมิน = ทุกอย่าง · หัวหน้างาน = กรอก/แก้แผนงาน · ช่าง = ดู และบันทึก Report ของตัวเอง</div>
+        <div class="form-actions"><button type="button" class="btn ghost" data-x>ยกเลิก</button><button class="btn primary" type="submit">บันทึก</button></div>
+      </form>`);
+    $("[data-x]", c).onclick = closeModal;
+    $("#uForm", c).onsubmit = (ev) => {
+      ev.preventDefault();
+      const f = ev.target, btn = $("button[type=submit]", f);
+      busy(btn, async () => {
+        const profile = { name: f.name.value.trim(), role: self ? u.role : f.role.value, employeeId: f.employeeId.value || null };
+        try {
+          if (isNew) await api.createUser(f.username.value.trim().toLowerCase(), f.password.value, profile);
+          else await api.update("users", u.id, { ...profile, ...(f.active ? { active: f.active.checked } : {}) });
+        } catch (e) { toast("ไม่สำเร็จ: " + userErr(e), "error"); return; }
+        closeModal(); toast("บันทึกแล้ว"); viewUsers();
+      });
+    };
+  }
+  $("#uAdd").onclick = () => form(null);
+  $$("[data-edit]").forEach((b) => (b.onclick = () => form(users.find((x) => x.id === b.dataset.edit))));
+}
+
+// เปลี่ยนรหัสผ่านของตัวเอง
+function openChangePassword() {
+  const c = openModal(`<h2>เปลี่ยนรหัสผ่าน</h2>
+    <form id="pwForm" class="jf" style="max-width:none">
+      <label>รหัสผ่านเดิม<input name="cur" type="password" required autocomplete="current-password"></label>
+      <label>รหัสผ่านใหม่ (อย่างน้อย 6 ตัว)<input name="nw" type="password" required minlength="6" autocomplete="new-password"></label>
+      <div class="form-actions"><button type="button" class="btn ghost" data-x>ยกเลิก</button><button class="btn primary" type="submit">เปลี่ยนรหัสผ่าน</button></div>
+    </form>`);
+  $("[data-x]", c).onclick = closeModal;
+  $("#pwForm", c).onsubmit = (ev) => {
+    ev.preventDefault();
+    const f = ev.target;
+    busy($("button[type=submit]", f), async () => {
+      try { await api.changePassword(f.cur.value, f.nw.value); } catch (e) { toast("ไม่สำเร็จ: " + userErr(e), "error"); return; }
+      closeModal(); toast("เปลี่ยนรหัสผ่านแล้ว");
+    });
+  };
+}
 /* ================================================================ 6) สถานะการอบรม */
 function viewTrainings() {
   const emps = activeEmps();

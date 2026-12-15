@@ -21,7 +21,7 @@ async function createFirebaseApi(cfg) {
   const app = appMod.initializeApp(cfg);
   const auth = authMod.getAuth(app);
   const db = fsMod.getFirestore(app);
-  const { collection, getDocs, getDoc, doc, addDoc, updateDoc, deleteDoc, onSnapshot } = fsMod;
+  const { collection, getDocs, getDoc, doc, addDoc, setDoc, updateDoc, deleteDoc, onSnapshot } = fsMod;
 
   return {
     // cb(user|null, errorMessage?)
@@ -37,12 +37,34 @@ async function createFirebaseApi(cfg) {
           await authMod.signOut(auth);
           return cb(null, "บัญชีนี้ยังไม่ได้รับสิทธิ์ใช้งาน กรุณาติดต่อผู้ดูแลระบบ");
         }
+        if (p.active === false) {
+          await authMod.signOut(auth);
+          return cb(null, "บัญชีนี้ถูกปิดการใช้งาน กรุณาติดต่อผู้ดูแลระบบ");
+        }
         cb({ uid: u.uid, email: u.email, name: p.name || u.email, role: p.role, employeeId: p.employeeId || null });
       });
     },
     login: (email, pw) => authMod.signInWithEmailAndPassword(auth, email, pw),
     logout: () => authMod.signOut(auth),
     resetPassword: (email) => authMod.sendPasswordResetEmail(auth, email),
+    // แอดมินสร้างบัญชีให้คนอื่น: สร้างผู้ใช้ผ่าน REST (ไม่กระทบการล็อกอินของแอดมินที่ใช้อยู่) แล้วบันทึกสิทธิ์ลง users/{uid}
+    // ใช้ได้ในแพ็กเกจฟรี ไม่ต้องมี Cloud Functions คนที่มีแค่บัญชีแต่ไม่มีเอกสารสิทธิ์ใน users จะเข้าข้อมูลอะไรไม่ได้
+    async createUser(username, password, profile) {
+      const res = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:signUp?key=${encodeURIComponent(cfg.apiKey)}`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: username + "@mtvschem.local", password, returnSecureToken: false }),
+      });
+      const j = await res.json();
+      if (!res.ok) { const e = new Error(j.error?.message || "signup failed"); e.code = j.error?.message || "signup-failed"; throw e; }
+      await setDoc(doc(db, "users", j.localId), { ...profile, username, active: true });
+      return { id: j.localId, ...profile, username, active: true };
+    },
+    // เปลี่ยนรหัสผ่านของตัวเอง (ต้องยืนยันรหัสเดิมก่อน)
+    async changePassword(current, next) {
+      const u = auth.currentUser;
+      await authMod.reauthenticateWithCredential(u, authMod.EmailAuthProvider.credential(u.email, current));
+      await authMod.updatePassword(u, next);
+    },
     async list(col) {
       const snap = await getDocs(collection(db, col));
       return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
@@ -72,6 +94,8 @@ function createDemoApi() {
   let db = null;
   try { db = JSON.parse(localStorage.getItem(KEY)); } catch { /* ignore */ }
   if (!db) { db = seed(); save(); }
+  // บัญชีผู้ใช้ในโหมดทดลอง (เก็บใน localStorage เหมือนข้อมูลอื่น)
+  if (!db.users) { db.users = USERS.map((u) => ({ id: u.email, username: u.email.split("@")[0], email: u.email, password: u.password, name: u.name, role: u.role, employeeId: u.employeeId || null, active: true })); save(); }
   const listeners = [];
 
   const subs = [];
@@ -85,7 +109,7 @@ function createDemoApi() {
   });
   const later = (v) => new Promise((r) => setTimeout(() => r(v === undefined ? v : structuredClone(v)), 80));
   function current() {
-    const u = USERS.find((x) => x.email === sessionStorage.getItem(SKEY));
+    const u = (db.users || []).find((x) => x.email === sessionStorage.getItem(SKEY) && x.active !== false);
     return u ? { uid: u.email, email: u.email, name: u.name, role: u.role, employeeId: u.employeeId || null } : null;
   }
   const emit = () => listeners.forEach((f) => f(current()));
@@ -94,14 +118,29 @@ function createDemoApi() {
     demoUsers: USERS.map(({ email, role }) => ({ email, role })),
     onAuthChange(cb) { listeners.push(cb); setTimeout(() => cb(current())); },
     async login(email, pw) {
-      const u = USERS.find((x) => x.email === email.trim().toLowerCase() && x.password === pw);
+      const key = email.trim().toLowerCase();
+      const u = (db.users || []).find((x) => (x.email === key || x.username + "@mtvschem.local" === key) && x.password === pw);
       await later();
       if (!u) { const e = new Error("invalid"); e.code = "auth/invalid-credential"; throw e; }
+      if (u.active === false) { const e = new Error("disabled"); e.code = "auth/user-disabled"; throw e; }
       sessionStorage.setItem(SKEY, u.email);
       emit();
     },
     async logout() { sessionStorage.removeItem(SKEY); emit(); },
     async resetPassword() { await later(); },
+    async createUser(username, password, profile) {
+      const email = username + "@mtvschem.local";
+      if ((db.users || []).some((x) => x.email === email)) { const e = new Error("EMAIL_EXISTS"); e.code = "EMAIL_EXISTS"; throw e; }
+      const item = { id: email, username, email, password, ...profile, active: true };
+      db.users.push(item); save(); await later();
+      return structuredClone(item);
+    },
+    async changePassword(current, next) {
+      const u = db.users.find((x) => x.email === sessionStorage.getItem(SKEY));
+      await later();
+      if (!u || u.password !== current) { const e = new Error("wrong"); e.code = "auth/invalid-credential"; throw e; }
+      u.password = next; save();
+    },
     list: (col) => later(db[col] || []),
     subscribe(col, cb) {
       const s = { col, cb };
