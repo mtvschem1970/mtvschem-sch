@@ -20,7 +20,10 @@ async function createFirebaseApi(cfg) {
   ]);
   const app = appMod.initializeApp(cfg);
   const auth = authMod.getAuth(app);
-  const db = fsMod.getFirestore(app);
+  // แคชข้อมูลในเครื่อง (IndexedDB, ใช้ร่วมกันได้หลายแท็บ): เปิดเว็บรอบถัดไปอ่านจากเซิร์ฟเวอร์เฉพาะรายการที่เปลี่ยน → ประหยัดโควตา Firestore มาก
+  let db;
+  try { db = fsMod.initializeFirestore(app, { localCache: fsMod.persistentLocalCache({ tabManager: fsMod.persistentMultipleTabManager() }) }); }
+  catch (e) { console.warn("local cache unavailable, using memory only", e); db = fsMod.getFirestore(app); }
   const { collection, getDocs, getDoc, doc, addDoc, setDoc, updateDoc, deleteDoc, onSnapshot } = fsMod;
 
   return {
@@ -45,7 +48,12 @@ async function createFirebaseApi(cfg) {
       });
     },
     login: (email, pw) => authMod.signInWithEmailAndPassword(auth, email, pw),
-    logout: () => authMod.signOut(auth),
+    // ออกจากระบบ: ล้างแคชข้อมูลในเครื่องด้วย (กันข้อมูลค้างบนเครื่องร่วม) แล้วโหลดหน้าใหม่
+    async logout() {
+      await authMod.signOut(auth);
+      try { await fsMod.terminate(db); await fsMod.clearIndexedDbPersistence(db); } catch (e) { console.warn("clear cache failed", e); }
+      location.reload();
+    },
     resetPassword: (email) => authMod.sendPasswordResetEmail(auth, email),
     getIdToken: () => auth.currentUser.getIdToken(),
     // แอดมินสร้างบัญชีให้คนอื่น: สร้างผู้ใช้ผ่าน REST (ไม่กระทบการล็อกอินของแอดมินที่ใช้อยู่) แล้วบันทึกสิทธิ์ลง users/{uid}
