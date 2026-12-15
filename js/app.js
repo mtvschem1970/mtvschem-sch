@@ -1,5 +1,5 @@
 ﻿import { api, MODE } from "./data.js";
-import { PROVINCES, JOB_TYPES, typeColor, STATUSES, TEAMS, ROLES, COURSES, TRAINING_STATUS, DETAIL_SNIPPETS, LEVELS, XP_EXCLUDE_TYPES } from "./constants.js";
+import { PROVINCES, JOB_TYPES, LEGACY_JOB_TYPES, typeColor, STATUSES, TEAMS, ROLES, COURSES, TRAINING_STATUS, DETAIL_SNIPPETS, LEVELS, XP_EXCLUDE_TYPES } from "./constants.js";
 
 /* ================================================================ helpers */
 const $ = (s, el = document) => el.querySelector(s);
@@ -95,7 +95,7 @@ function scheduleRefresh() { clearTimeout(refreshTimer); refreshTimer = setTimeo
 function refreshView() {
   if (!state.user) return;
   const h = location.hash || "#/jobs", ae = document.activeElement;
-  const editing = /^#\/job\/new$|\/edit$|\/report$|^#\/employee\/new$/.test(h);
+  const editing = /^#\/job\/new$|\/edit$|\/report$|^#\/employee\/new$|^#\/import$/.test(h);
   const typing = ae && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName) && view.contains(ae);
   if (editing || typing || !$("#modal").hidden) { dirty = !editing; return; }
   dirty = false;
@@ -192,6 +192,7 @@ const routes = [
   [/^#\/employee\/([^/]+)\/edit$/, viewEmployeeForm, "employees"],
   [/^#\/trainings$/, viewTrainings, "trainings"],
   [/^#\/users$/, viewUsers, "users"],
+  [/^#\/import$/, viewImport, "users"],
 ];
 function cleanup() {
   if (calendar) { calDate = calendar.getDate(); calendar.destroy(); calendar = null; }
@@ -251,7 +252,7 @@ function viewJobs() {
     <div class="page-head"><h1>ข้อมูลรวม</h1>${can.edit() ? `<a class="btn primary" href="#/job/new">+ เพิ่มงาน</a>` : ""}</div>
     <div class="filters">
       <input id="fq" type="search" placeholder="ค้นหา ชื่องาน / รายละเอียด / เลขที่เอกสาร / ชื่อพนักงาน" value="${esc(jf.q)}">
-      <select id="ftype"><option value="">ทุกประเภทงาน</option>${JOB_TYPES.map((t) => opt(t.name, t.name, jf.type)).join("")}</select>
+      <select id="ftype"><option value="">ทุกประเภทงาน</option>${[...JOB_TYPES, ...LEGACY_JOB_TYPES].map((t) => opt(t.name, t.name, jf.type)).join("")}</select>
       <select id="fstatus"><option value="">ทุกสถานะ</option>${Object.entries(STATUSES).map(([k, s]) => opt(k, s.label, jf.status)).join("")}</select>
       <input id="fmonth" type="month" value="${esc(jf.month)}" title="กรองตามเดือน">
       ${state.user.employeeId ? `<label class="chk"><input type="checkbox" id="fmine" ${jf.mine ? "checked" : ""}> งานของฉัน</label>` : "<span></span>"}
@@ -542,7 +543,7 @@ function viewJobForm(id) {
 
       ${sec(2, "ประเภทงาน *", `
         <button type="button" class="datebtn" id="typeBtn"><span id="typeBtnLabel" class="placeholder">แตะเพื่อเลือกประเภทงาน</span></button>
-        <div hidden>${JOB_TYPES.map((t) => `<input type="radio" name="jobType" value="${esc(t.name)}">`).join("")}</div>`, 'id="sec-type"')}
+        <div hidden>${[...JOB_TYPES, ...LEGACY_JOB_TYPES].map((t) => `<input type="radio" name="jobType" value="${esc(t.name)}">`).join("")}</div>`, 'id="sec-type"')}
 
       ${sec(3, "วันและเวลา *", `
         <div class="jf-label">วันที่ไปทำงาน</div>
@@ -1125,7 +1126,7 @@ async function viewUsers() {
   users.sort((a, b) => (a.username || "").localeCompare(b.username || ""));
   const empName = (id) => findEmp(id)?.name || "";
   view.innerHTML = `
-    <div class="page-head"><h1>ผู้ใช้งานระบบ</h1><button class="btn primary" id="uAdd">+ เพิ่มผู้ใช้</button></div>
+    <div class="page-head"><h1>ผู้ใช้งานระบบ</h1><div><a class="btn" href="#/import">นำเข้าข้อมูลเก่า</a> <button class="btn primary" id="uAdd">+ เพิ่มผู้ใช้</button></div></div>
     <div class="panel">
       ${users.map((u) => `
         <div class="emp-row" style="justify-content:space-between;gap:10px;flex-wrap:wrap">
@@ -1184,6 +1185,64 @@ function openChangePassword() {
       try { await api.changePassword(f.cur.value, f.nw.value); } catch (e) { toast("ไม่สำเร็จ: " + userErr(e), "error"); return; }
       closeModal(); toast("เปลี่ยนรหัสผ่านแล้ว");
     });
+  };
+}
+/* ================================================================ 8) นำเข้าข้อมูลเก่า (เฉพาะผู้ดูแลระบบ) */
+function viewImport() {
+  if (!can.admin()) return denied();
+  view.innerHTML = `
+    <div class="page-head"><h1>นำเข้าข้อมูลเก่า</h1><a class="btn" href="#/users">กลับ</a></div>
+    <div class="panel">
+      <p>เลือกไฟล์ <b>mtvschem-import.json</b> (ไฟล์ที่ได้จากการแปลง Excel เดิม) ระบบจะแสดงสรุปก่อน แล้วค่อยกดนำเข้า</p>
+      <p class="muted">นำเข้าซ้ำได้ปลอดภัย — งานที่เคยนำเข้าแล้วจะถูกข้าม ไม่เพิ่มซ้ำ</p>
+      <input type="file" id="impFile" accept=".json,application/json">
+      <div id="impOut" style="margin-top:14px"></div>
+    </div>`;
+  const out = $("#impOut");
+  $("#impFile").onchange = async (ev) => {
+    const file = ev.target.files[0];
+    if (!file) return;
+    let data;
+    try { data = JSON.parse(await file.text()); if (!Array.isArray(data.jobs) || !Array.isArray(data.employees)) throw new Error("bad"); }
+    catch { out.innerHTML = `<p style="color:var(--bad)">ไฟล์ไม่ถูกต้อง (ต้องเป็นไฟล์ mtvschem-import.json)</p>`; return; }
+    const nameKey = (n) => String(n || "").replace(/\s+/g, " ").trim();
+    const have = new Map(state.employees.map((e) => [nameKey(e.name), e.id]));
+    const newEmps = data.employees.filter((e) => !have.has(nameKey(e.name)));
+    const doneKeys = new Set(state.jobs.map((j) => j.importKey).filter(Boolean));
+    const newJobs = data.jobs.filter((j) => !doneKeys.has(j.importKey));
+    const dates = data.jobs.map((j) => j.startDate).sort();
+    out.innerHTML = `
+      <table class="tbl" style="max-width:420px"><tbody>
+        <tr><td>พนักงานที่จะเพิ่ม</td><td><b>${newEmps.length}</b> <span class="muted">(มีในระบบแล้ว ${data.employees.length - newEmps.length})</span></td></tr>
+        <tr><td>งานที่จะเพิ่ม</td><td><b>${newJobs.length}</b> <span class="muted">(เคยนำเข้าแล้ว ${data.jobs.length - newJobs.length})</span></td></tr>
+        <tr><td>ช่วงวันที่</td><td>${esc(fmtDate(dates[0]))} – ${esc(fmtDate(dates[dates.length - 1]))}</td></tr>
+      </tbody></table>
+      <div style="margin-top:12px"><button class="btn primary" id="impGo" ${newJobs.length || newEmps.length ? "" : "disabled"}>เริ่มนำเข้า</button></div>
+      <div id="impProg" class="muted" style="margin-top:10px"></div>`;
+    $("#impGo").onclick = async (e2) => {
+      const btn = e2.target, prog = $("#impProg");
+      btn.disabled = true; $("#impFile").disabled = true;
+      const total = newEmps.length + newJobs.length; let n = 0;
+      const tick = () => { prog.textContent = `กำลังนำเข้า… ${n} / ${total}  (อย่าปิดหน้านี้)`; };
+      const pool = async (items, fn, size = 8) => { for (let i = 0; i < items.length; i += size) await Promise.all(items.slice(i, i + size).map(async (x) => { await fn(x); n++; tick(); })); };
+      try {
+        tick();
+        await pool(newEmps, async (e) => {
+          const item = await api.add("employees", { name: nameKey(e.name), empCode: e.empCode || "", team: e.team || "", phone: e.phone || "", email: "", photoUrl: "", active: e.active !== false, trainings: {} });
+          have.set(nameKey(e.name), item.id);
+        });
+        const stamp = new Date().toISOString();
+        await pool(newJobs, async (j) => {
+          const { employees, ...rest } = j;
+          await api.add("jobs", { ...rest, employeeIds: [...new Set((employees || []).map((nm) => have.get(nameKey(nm))).filter(Boolean))], createdAt: stamp, createdBy: "นำเข้าจาก Excel" });
+        });
+        prog.innerHTML = `<b style="color:var(--ok)">นำเข้าเสร็จแล้ว</b> เพิ่มพนักงาน ${newEmps.length} คน และงาน ${newJobs.length} รายการ · <a href="#/jobs">ดูข้อมูลรวม</a>`;
+      } catch (ex) {
+        console.error(ex);
+        prog.innerHTML = `<b style="color:var(--bad)">หยุดกลางคัน (${esc(ex.code || ex.message)})</b> นำเข้าไปแล้ว ${n} รายการ — เลือกไฟล์ใหม่อีกครั้งแล้วกดนำเข้า ระบบจะทำต่อจากที่ค้างไว้`;
+        btn.disabled = false; $("#impFile").disabled = false;
+      }
+    };
   };
 }
 /* ================================================================ 6) สถานะการอบรม */

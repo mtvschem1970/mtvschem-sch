@@ -15,7 +15,15 @@ export const JOB_TYPES = [
   { name: "วันหยุด", color: "#4f9a5f" },
   { name: "งานอื่นๆ", color: "#475569" },
 ];
-export const typeColor = (name) => (JOB_TYPES.find((t) => t.name === name) || {}).color || "#475569";
+// ประเภทที่ไม่ใช้แล้วในแบบฟอร์มใหม่ แต่มีอยู่ในประวัติงานเก่า — ยังแสดง/กรองได้ แต่ไม่ให้เลือกตอนกรอกงานใหม่
+export const LEGACY_JOB_TYPES = [
+  { name: "งานRO (จ้างล้าง,ยืม)", color: "#2a78c8" },
+  { name: "งานRO (จ้างล้าง)", color: "#3b8fb0" },
+  { name: "งานRO (จ้างล้าง,ส่งเสริม)", color: "#2f6fa8" },
+  { name: "จ้าง", color: "#7a6a3a" },
+  { name: "งานเจ้านาย", color: "#c26a1b" },
+];
+export const typeColor = (name) => ([...JOB_TYPES, ...LEGACY_JOB_TYPES].find((t) => t.name === name) || {}).color || "#475569";
 
 export const STATUSES = {
   planned:     { label: "วางแผน",   color: "#475569" },

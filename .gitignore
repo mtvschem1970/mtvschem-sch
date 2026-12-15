@@ -11,3 +11,6 @@ node_modules/
 *.xlsx
 /data-export/
 .env
+
+# data import files (contain staff phone numbers and customer names - never publish)
+mtvschem-import*.json
