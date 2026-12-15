@@ -41,7 +41,7 @@ async function createFirebaseApi(cfg) {
           await authMod.signOut(auth);
           return cb(null, "บัญชีนี้ถูกปิดการใช้งาน กรุณาติดต่อผู้ดูแลระบบ");
         }
-        cb({ uid: u.uid, email: u.email, name: p.name || u.email, role: p.role, employeeId: p.employeeId || null });
+        cb({ uid: u.uid, email: u.email, name: p.name || u.email, role: p.role, employeeId: p.employeeId || null, theme: p.theme || null });
       });
     },
     login: (email, pw) => authMod.signInWithEmailAndPassword(auth, email, pw),
@@ -111,7 +111,7 @@ function createDemoApi() {
   const later = (v) => new Promise((r) => setTimeout(() => r(v === undefined ? v : structuredClone(v)), 80));
   function current() {
     const u = (db.users || []).find((x) => x.email === sessionStorage.getItem(SKEY) && x.active !== false);
-    return u ? { uid: u.email, email: u.email, name: u.name, role: u.role, employeeId: u.employeeId || null } : null;
+    return u ? { uid: u.email, email: u.email, name: u.name, role: u.role, employeeId: u.employeeId || null, theme: u.theme || null } : null;
   }
   const emit = () => listeners.forEach((f) => f(current()));
 

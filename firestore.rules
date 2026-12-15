@@ -21,6 +21,9 @@ service cloud.firestore {
     match /users/{uid} {
       allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
       allow write: if isAdmin();
+      // ผู้ใช้ตั้งโหมดกลางคืนของตัวเองได้ (แก้ได้เฉพาะฟิลด์ theme)
+      allow update: if signedIn() && request.auth.uid == uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['theme']);
     }
 
     match /jobs/{jobId} {

@@ -146,6 +146,25 @@ $("#loginForm").addEventListener("submit", async (e) => {
   finally { btn.disabled = false; btn.textContent = "เข้าสู่ระบบ"; }
 });
 $("#pwBtn").addEventListener("click", openChangePassword);
+
+/* ---------- โหมดกลางคืน: จำตามบัญชีผู้ใช้ (เก็บใน users/{uid}.theme ใช้ได้ทุกเครื่อง + จำในเครื่องไว้เปิดเร็ว) */
+function applyTheme(t) {
+  const dark = t === "dark";
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+  $("#themeBtn").textContent = dark ? "☀️" : "🌙";
+  $("#themeBtn").title = dark ? "โหมดกลางวัน" : "โหมดกลางคืน";
+  const m = document.querySelector('meta[name="theme-color"]'); if (m) m.content = dark ? "#0b1119" : "#12315c";
+  try { localStorage.setItem("mtvschem_theme_last", dark ? "dark" : "light"); } catch { /* ignore */ }
+}
+const themeKey = () => "mtvschem_theme_" + state.user.uid;
+$("#themeBtn").addEventListener("click", async () => {
+  const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+  applyTheme(next);
+  if (!state.user) return;
+  try { localStorage.setItem(themeKey(), next); } catch { /* ignore */ }
+  state.user.theme = next;
+  try { await api.update("users", state.user.uid, { theme: next }); } catch (e) { console.warn("theme not synced", e); }
+});
 $("#forgotBtn").addEventListener("click", () => showLoginError("ลืมรหัสผ่าน กรุณาติดต่อผู้ดูแลระบบเพื่อตั้งรหัสผ่านใหม่"));
 $("#logoutBtn").addEventListener("click", () => api.logout());
 
@@ -167,11 +186,13 @@ api.onAuthChange(async (user, err) => {
   if (!user) {
     stopListening();
     state.user = null;
+    applyTheme("light"); // หน้าเข้าสู่ระบบใช้โหมดกลางวันเสมอ
     $("#app").hidden = true; $("#login").hidden = false;
     if (err) showLoginError(err);
     return;
   }
   state.user = user;
+  { let t = user.theme; if (!t) { try { t = localStorage.getItem(themeKey()); } catch { /* ignore */ } } applyTheme(t || "light"); }
   $("#login").hidden = true; $("#app").hidden = false;
   $("#userName").textContent = `${user.name} · ${ROLES[user.role] || user.role}`;
   $$("[data-editor]").forEach((a) => (a.hidden = !can.edit()));

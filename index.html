@@ -11,6 +11,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
   <link rel="stylesheet" href="css/style.css">
+  <script>try { var _t = localStorage.getItem("mtvschem_theme_last"); if (_t === "dark") document.documentElement.dataset.theme = "dark"; } catch (e) {}</script>
 </head>
 <body>
   <div id="boot" class="boot">กำลังโหลด…</div>
@@ -41,6 +42,7 @@
         <a class="brand" href="#/jobs">MTVSCHEM SCH <span id="modeBadge" class="badge-demo" hidden>โหมดทดลอง</span></a>
         <div class="user-box">
           <span id="userName" class="user-name"></span>
+          <button id="themeBtn" class="btn ghost sm theme-btn" type="button" aria-label="สลับโหมดกลางคืน" title="โหมดกลางคืน">🌙</button>
           <button id="pwBtn" class="btn ghost sm" type="button">รหัสผ่าน</button>
           <button id="logoutBtn" class="btn ghost sm" type="button">ออกจากระบบ</button>
         </div>
