@@ -564,7 +564,7 @@ function viewJobForm(id) {
 
       ${sec(5, "รายละเอียดงาน", `
         <button type="button" class="datebtn" id="snipBtn"><span>เลือกจากรายการงานที่ทำบ่อย</span></button>
-        <textarea name="detail" rows="4" placeholder="พิมพ์รายละเอียดงาน หรือกดปุ่มด้านบนเพื่อเลือกจากรายการ"></textarea>`)}
+        <textarea name="detail" rows="4" placeholder="พิมพ์รายละเอียดงาน หรือกดปุ่มด้านบนเพื่อเลือกจากรายการ"></textarea>`, 'id="sec-detail"')}
 
       <details class="panel jf-more" ${id && (src.docNo || (src.status && src.status !== "planned")) ? "open" : ""}>
         <summary>ข้อมูลเพิ่มเติม <span class="muted small">(เลขที่เอกสาร · สถานะ · จำนวนคน)</span></summary>
@@ -791,6 +791,9 @@ function viewJobForm(id) {
     const t = f.title.value.trim();
     $("#saveSum").innerHTML = `<b>${esc(t || "ยังไม่ใส่ชื่องาน")}</b><br>${s ? `${fmtDate(s)} · ${n} วัน` : "ยังไม่เลือกวัน"} · ${emps.length} คน`;
     $$(".jf-sec.invalid", f).forEach((x) => x.classList.remove("invalid"));
+    // กรอกครบแล้วให้หัวข้อเป็นสีเขียว
+    const done = { "sec-title": !!t, "sec-type": !!jt, "sec-date": !!s, "sec-emp": emps.length > 0, "sec-detail": !!f.detail.value.trim() };
+    Object.entries(done).forEach(([k, v]) => $("#" + k).classList.toggle("done", v));
     saveDraft();
   }
   f.addEventListener("input", refresh);

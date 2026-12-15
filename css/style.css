@@ -208,6 +208,9 @@ tfoot td, tfoot th { background: #f3f4f6; font-weight: 600; }
 .jf-sec { margin: 0; display: grid; gap: .55rem; transition: box-shadow .2s; }
 .jf-sec.invalid { box-shadow: 0 0 0 2px var(--bad), var(--shadow); }
 .jf-h { font-weight: 700; display: flex; align-items: center; gap: .5rem; font-size: 1rem; }
+.jf-sec.done { box-shadow: 0 0 0 2px var(--ok), var(--shadow); background: #f0faf4; }
+.jf-sec.done .jf-h { color: var(--ok); }
+.jf-sec.done .jf-n { background: var(--ok); }
 .jf-n { width: 24px; height: 24px; border-radius: 4px; background: var(--navy); color: #fff; display: grid; place-items: center; font-size: .82rem; flex: none; }
 .jf-label { font-size: .85rem; color: var(--muted); font-weight: 600; margin-top: .25rem; }
 input.big { font-size: 1.1rem; padding: .8rem .9rem; }
