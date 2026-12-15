@@ -74,7 +74,7 @@ export const DETAIL_SNIPPETS = [
 export const QUICK_TIMES = ["06:00", "07:00", "07:30", "08:00", "08:30", "09:00", "13:00"];
 
 // ฟิลด์ที่ "ช่าง" แก้ได้เอง (บันทึก Report) — ต้องตรงกับ firestore.rules
-export const REPORT_FIELDS = ["status", "statusReason", "gpsLat", "gpsLng", "actualDays", "actualHeadcount", "workStart", "workEnd", "issues", "reportedAt", "reportedBy"];
+export const REPORT_FIELDS = ["status", "statusReason", "gpsLat", "gpsLng", "actualDays", "actualHeadcount", "workStart", "workEnd", "issues", "photos", "driveFolderUrl", "reportedAt", "reportedBy"];
 
 // เลเวลพนักงาน: นับจากจำนวนวันที่ออกงานจริง (งานที่จบแล้ว ไม่นับวันหยุด/อบรม/ซื้อของ/งานที่ยกเลิก-เลื่อน)
 export const XP_EXCLUDE_TYPES = ["วันหยุด", "อบรม", "อบรมเพื่อเข้าหน้างาน", "ซื้อของ"];
@@ -105,3 +105,11 @@ export function applySettings(s) {
   const snips = s && Array.isArray(s.snippets) ? s.snippets : DEFAULT_SNIPPETS;
   DETAIL_SNIPPETS.splice(0, DETAIL_SNIPPETS.length, ...snips.map(String));
 }
+
+// รูปในหน้า Report: 3 ช่วง ช่วงละไม่เกิน 10 รูป
+export const PHOTO_PHASES = [
+  { key: "before", label: "รูปก่อนเริ่มงาน", file: "ก่อนเริ่มงาน" },
+  { key: "during", label: "รูประหว่างทำงาน", file: "ระหว่างทำงาน" },
+  { key: "after",  label: "รูปหลังจบงาน", file: "หลังจบงาน" },
+];
+export const MAX_PHOTOS = 10;

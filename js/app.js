@@ -1,5 +1,6 @@
 ﻿import { api, MODE } from "./data.js";
-import { PROVINCES, JOB_TYPES, LEGACY_JOB_TYPES, typeColor, STATUSES, TEAMS, ROLES, COURSES, TRAINING_STATUS, DETAIL_SNIPPETS, LEVELS, XP_EXCLUDE_TYPES, DEFAULT_JOB_TYPES, DEFAULT_SNIPPETS, applySettings } from "./constants.js";
+import { DRIVE_UPLOAD_URL } from "./config.js";
+import { PROVINCES, JOB_TYPES, LEGACY_JOB_TYPES, typeColor, STATUSES, TEAMS, ROLES, COURSES, TRAINING_STATUS, DETAIL_SNIPPETS, LEVELS, XP_EXCLUDE_TYPES, DEFAULT_JOB_TYPES, DEFAULT_SNIPPETS, applySettings, PHOTO_PHASES, MAX_PHOTOS } from "./constants.js";
 
 /* ================================================================ helpers */
 const $ = (s, el = document) => el.querySelector(s);
@@ -410,9 +411,11 @@ function viewJobDetail(id) {
         </dl>
         <h3>ปัญหาที่พบ / บันทึกช่วยจำ</h3><p class="pre">${esc(j.issues) || "-"}</p>`
         : `<p class="muted">ยังไม่ได้บันทึก Report</p>`}
+      ${photoGallery(j)}
       ${hasGps ? `<h3>พิกัด GPS <a class="small" target="_blank" rel="noopener" href="https://www.google.com/maps?q=${j.gpsLat},${j.gpsLng}">เปิดใน Google Maps ↗</a></h3><div id="map" class="map"></div>` : ""}
     </section>`;
   if (hasGps) showMap($("#map"), j.gpsLat, j.gpsLng, j.title);
+  bindGallery(j);
   $("#delJob")?.addEventListener("click", async (e) => {
     if (!(await confirmBox(`ลบงาน “${j.title}” (${fmtRange(j.startDate, j.endDate)})? ลบแล้วกู้คืนไม่ได้`, "ลบงาน"))) return;
     await busy(e.target, async () => {
@@ -906,6 +909,7 @@ function viewReport(id) {
       <label>เวลาเริ่มงาน<input type="datetime-local" name="workStart" value="${esc(defStart)}"></label>
       <label>เวลาจบงาน<input type="datetime-local" name="workEnd" value="${esc(defEnd)}"></label>
       <label class="full">ปัญหาที่พบ / บันทึกช่วยจำ<textarea name="issues" rows="4">${esc(j.issues)}</textarea></label>
+      <div class="full" id="photoBox"></div>
       ${can.edit() ? `<label>ต้นทุนงานที่ประเมินไว้ (บาท)<input type="number" name="estCost" min="0" step="0.01" value="${esc(j.estCost ?? "")}"></label>` : ""}
       <p id="formErr" class="form-error full" hidden></p>
       <div class="form-actions full"><a class="btn ghost" href="#/job/${esc(id)}">ยกเลิก</a><button class="btn primary" type="submit">บันทึก Report</button></div>
@@ -922,6 +926,64 @@ function viewReport(id) {
       { enableHighAccuracy: true, timeout: 15000 });
     const done = () => { e.target.disabled = false; e.target.textContent = "ใช้ตำแหน่งปัจจุบัน"; };
   });
+  /* ---------- รูปประกอบ: ย่อ/บีบอัดในเครื่อง แล้วอัปโหลดขึ้น Google Drive ทันทีที่เลือก */
+  const photoOn = !!DRIVE_UPLOAD_URL && MODE === "firebase";
+  const photos = {};
+  PHOTO_PHASES.forEach((p) => (photos[p.key] = ((j.photos || {})[p.key] || []).map((x) => ({ id: x.id, cap: x.cap || "" }))));
+  const removedSaved = [];
+  let folderUrl = j.driveFolderUrl || "", uploading = 0, chain = Promise.resolve();
+  function drawPhotos() {
+    $("#photoBox").innerHTML = `<div class="ph-head"><b>รูปประกอบงาน</b> <span class="hint">— ย่อ/บีบอัดอัตโนมัติ แล้วเก็บใน Google Drive โฟลเดอร์ “รวมรูปงานภายนอก / ${esc(j.title)} ${esc(j.startDate)}”</span></div>
+      ${photoOn ? "" : `<p class="muted small">ยังไม่ได้เชื่อม Google Drive จึงแนบรูปไม่ได้${MODE === "demo" ? " (โหมดทดลอง)" : ""}</p>`}`
+      + PHOTO_PHASES.map((p) => {
+        const list = photos[p.key], full = list.length >= MAX_PHOTOS;
+        return `<div class="ph-sec" data-phase="${p.key}">
+          <div class="ph-title">${p.label} <span class="muted">(${list.length}/${MAX_PHOTOS})</span></div>
+          <div class="ph-grid">${list.map((x, i) => `<div class="ph-item ${x.busy ? "busy" : ""}">
+              <div class="ph-img"><img referrerpolicy="no-referrer" src="${esc(x.local || driveThumb(x.id, 400))}" alt="">${x.busy ? `<span class="ph-spin">กำลังอัปโหลด…</span>` : ""}</div>
+              <button type="button" class="ph-del" data-del="${i}" aria-label="เอารูปออก">×</button>
+              <input type="text" data-cap="${i}" value="${esc(x.cap)}" placeholder="คำอธิบายรูป" maxlength="300">
+            </div>`).join("")}
+            ${photoOn && !full ? `<label class="ph-add">+ เพิ่มรูป<input type="file" accept="image/*" multiple hidden></label>` : ""}
+          </div></div>`;
+      }).join("");
+    $$("[data-phase]", $("#photoBox")).forEach((box) => {
+      const key = box.dataset.phase;
+      $("input[type=file]", box)?.addEventListener("change", (ev) => { addFiles(key, [...ev.target.files]); ev.target.value = ""; });
+      $$("[data-del]", box).forEach((b) => (b.onclick = () => removePhoto(key, +b.dataset.del)));
+      $$("[data-cap]", box).forEach((inp) => inp.addEventListener("input", () => { photos[key][+inp.dataset.cap].cap = inp.value; }));
+    });
+  }
+  function addFiles(key, files) {
+    const ph = PHOTO_PHASES.find((p) => p.key === key), room = MAX_PHOTOS - photos[key].length;
+    files = files.filter((f) => f.type.startsWith("image/") || /\.(jpe?g|png|webp|heic|heif)$/i.test(f.name));
+    if (files.length > room) toast(`เพิ่มได้สูงสุด ${MAX_PHOTOS} รูปต่อช่วง (รับเพิ่มได้อีก ${room} รูป)`, "error");
+    files.slice(0, Math.max(room, 0)).forEach((file) => {
+      const item = { id: "", cap: "", local: URL.createObjectURL(file), busy: true, fresh: true };
+      photos[key].push(item); uploading++; drawPhotos();
+      chain = chain.then(async () => {
+        try {
+          const data = await compressImage(file);
+          const n = photos[key].length;
+          const out = await driveCall({ action: "upload", title: j.title, startDate: j.startDate, name: `${ph.file}_${String(n).padStart(2, "0")}_${Date.now()}`, data });
+          item.id = out.id; folderUrl = out.folderUrl || folderUrl;
+          if (item.gone) driveCall({ action: "delete", id: item.id }).catch(() => {});
+        } catch (e) {
+          console.error(e);
+          const i = photos[key].indexOf(item); if (i >= 0) photos[key].splice(i, 1);
+          toast("อัปโหลดรูปไม่สำเร็จ: " + (e.message || e), "error");
+        } finally { item.busy = false; URL.revokeObjectURL(item.local); item.local = ""; uploading--; drawPhotos(); }
+      });
+    });
+  }
+  function removePhoto(key, i) {
+    const [x] = photos[key].splice(i, 1);
+    if (x.busy) x.gone = true;
+    else if (x.fresh) driveCall({ action: "delete", id: x.id }).catch(() => {});
+    else removedSaved.push(x.id);
+    drawPhotos();
+  }
+  drawPhotos();
   f.addEventListener("submit", async (ev) => {
     ev.preventDefault();
     const lat = numOrNull(f.gpsLat.value.trim()), lng = numOrNull(f.gpsLng.value.trim());
@@ -932,6 +994,7 @@ function viewReport(id) {
     if (f.workStart.value && f.workEnd.value && f.workEnd.value < f.workStart.value) {
       errP.textContent = "เวลาจบงานต้องไม่ก่อนเวลาเริ่มงาน"; errP.hidden = false; return;
     }
+    if (uploading) { errP.textContent = "รอรูปอัปโหลดให้เสร็จก่อนบันทึก"; errP.hidden = false; return; }
     errP.hidden = true;
     const d = {
       status: f.status.value,
@@ -942,8 +1005,61 @@ function viewReport(id) {
       reportedAt: new Date().toISOString(), reportedBy: state.user.name,
     };
     if (can.edit() && f.estCost) d.estCost = numOrNull(f.estCost.value);
-    await busy($("button[type=submit]", f), async () => { await saveJob(id, d); toast("บันทึก Report แล้ว"); location.hash = "#/job/" + id; });
+    if (photoOn || (j.photos && Object.keys(j.photos).length)) {
+      d.photos = Object.fromEntries(PHOTO_PHASES.map((p) => [p.key, photos[p.key].filter((x) => x.id).map((x) => ({ id: x.id, cap: x.cap.trim() }))]));
+      d.driveFolderUrl = folderUrl;
+    }
+    await busy($("button[type=submit]", f), async () => {
+      await saveJob(id, d);
+      removedSaved.forEach((rid) => driveCall({ action: "delete", id: rid }).catch(() => {})); // เอารูปที่ลบออกจาก Report ไปไว้ในถังขยะของ Drive
+      toast("บันทึก Report แล้ว"); location.hash = "#/job/" + id;
+    });
   });
+}
+
+/* ================================================================ รูปประกอบงาน (เก็บใน Google Drive ผ่าน Apps Script — ใน Firebase เก็บแค่ไอดีไฟล์ + คำอธิบาย) */
+const driveThumb = (id, w = 400) => `https://drive.google.com/thumbnail?id=${encodeURIComponent(id)}&sz=w${w}`;
+async function driveCall(payload) {
+  const idToken = await api.getIdToken();
+  const res = await fetch(DRIVE_UPLOAD_URL, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ ...payload, idToken }), redirect: "follow" });
+  const out = await res.json();
+  if (!out.ok) throw new Error(out.error || "upload failed");
+  return out;
+}
+// ย่อรูปให้ด้านยาวไม่เกิน 1600px แล้วบีบเป็น JPEG (คุณภาพ 0.72) → ได้ base64 ไม่มี prefix
+async function compressImage(file, maxSide = 1600, quality = 0.72) {
+  let bmp;
+  try { bmp = await createImageBitmap(file, { imageOrientation: "from-image" }); }
+  catch {
+    bmp = await new Promise((ok, no) => { const im = new Image(), u = URL.createObjectURL(file); im.onload = () => { URL.revokeObjectURL(u); ok(im); }; im.onerror = () => no(new Error("อ่านรูปไม่ได้")); im.src = u; });
+  }
+  const w = bmp.width || bmp.naturalWidth, h = bmp.height || bmp.naturalHeight, k = Math.min(1, maxSide / Math.max(w, h));
+  const cv = document.createElement("canvas"); cv.width = Math.round(w * k); cv.height = Math.round(h * k);
+  const cx = cv.getContext("2d"); cx.fillStyle = "#fff"; cx.fillRect(0, 0, cv.width, cv.height); cx.drawImage(bmp, 0, 0, cv.width, cv.height);
+  const blob = await new Promise((ok) => cv.toBlob(ok, "image/jpeg", quality));
+  if (!blob) throw new Error("บีบอัดรูปไม่สำเร็จ");
+  const buf = new Uint8Array(await blob.arrayBuffer());
+  let bin = ""; for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode(...buf.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+// แกลเลอรีรูปในหน้ารายละเอียดงาน
+function photoGallery(j) {
+  const ph = j.photos || {};
+  const any = PHOTO_PHASES.some((p) => (ph[p.key] || []).length);
+  if (!any) return "";
+  return `<h3>รูปประกอบงาน${safeUrl(j.driveFolderUrl) ? ` <a class="small" target="_blank" rel="noopener" href="${esc(safeUrl(j.driveFolderUrl))}">เปิดโฟลเดอร์ใน Google Drive ↗</a>` : ""}</h3>`
+    + PHOTO_PHASES.map((p) => (ph[p.key] || []).length ? `<div class="ph-title">${p.label} <span class="muted">(${ph[p.key].length})</span></div>
+      <div class="ph-grid">${ph[p.key].map((x, i) => `<figure class="ph-fig"><button type="button" class="ph-img" data-open="${p.key}:${i}"><img loading="lazy" referrerpolicy="no-referrer" src="${esc(driveThumb(x.id, 400))}" alt=""></button>${x.cap ? `<figcaption>${esc(x.cap)}</figcaption>` : ""}</figure>`).join("")}</div>` : "").join("");
+}
+function bindGallery(j) {
+  $$("[data-open]").forEach((b) => (b.onclick = () => {
+    const [k, i] = b.dataset.open.split(":"), x = ((j.photos || {})[k] || [])[+i];
+    if (!x) return;
+    const c = openModal(`<img class="ph-big" referrerpolicy="no-referrer" src="${esc(driveThumb(x.id, 1600))}" alt="">${x.cap ? `<p class="pre" style="margin-top:.6rem">${esc(x.cap)}</p>` : ""}
+      <div class="form-actions"><a class="btn" target="_blank" rel="noopener" href="https://drive.google.com/file/d/${encodeURIComponent(x.id)}/view">เปิดใน Drive ↗</a><button class="btn primary" data-x>ปิด</button></div>`);
+    c.style.maxWidth = "900px";
+    $("[data-x]", c).onclick = closeModal;
+  }));
 }
 
 /* ================================================================ 4) ประกาศ */

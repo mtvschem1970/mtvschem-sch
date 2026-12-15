@@ -11,3 +11,6 @@ export const firebaseConfig = {
   messagingSenderId: "484727775824",
   appId: "1:484727775824:web:5562c48cc8d27db4bf6755",
 };
+
+// ลิงก์ Web App ของ Google Apps Script ที่รับรูปไปเก็บใน Google Drive (ดู apps-script/drive-upload.gs) — ว่างไว้ = ปิดการแนบรูป
+export const DRIVE_UPLOAD_URL = "";

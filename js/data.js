@@ -47,6 +47,7 @@ async function createFirebaseApi(cfg) {
     login: (email, pw) => authMod.signInWithEmailAndPassword(auth, email, pw),
     logout: () => authMod.signOut(auth),
     resetPassword: (email) => authMod.sendPasswordResetEmail(auth, email),
+    getIdToken: () => auth.currentUser.getIdToken(),
     // แอดมินสร้างบัญชีให้คนอื่น: สร้างผู้ใช้ผ่าน REST (ไม่กระทบการล็อกอินของแอดมินที่ใช้อยู่) แล้วบันทึกสิทธิ์ลง users/{uid}
     // ใช้ได้ในแพ็กเกจฟรี ไม่ต้องมี Cloud Functions คนที่มีแค่บัญชีแต่ไม่มีเอกสารสิทธิ์ใน users จะเข้าข้อมูลอะไรไม่ได้
     async createUser(username, password, profile) {
@@ -129,6 +130,7 @@ function createDemoApi() {
     },
     async logout() { sessionStorage.removeItem(SKEY); emit(); },
     async resetPassword() { await later(); },
+    getIdToken: async () => { throw new Error("demo"); },
     async createUser(username, password, profile) {
       const email = username + "@mtvschem.local";
       if ((db.users || []).some((x) => x.email === email)) { const e = new Error("EMAIL_EXISTS"); e.code = "EMAIL_EXISTS"; throw e; }
