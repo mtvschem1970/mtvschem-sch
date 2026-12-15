@@ -62,7 +62,7 @@ async function busy(btn, fn) {
 }
 
 /* ================================================================ state & permissions */
-const state = { user: null, jobs: [], employees: [], announcements: [], settings: null };
+const state = { user: null, jobs: [], employees: [], announcements: [], settings: null, fullJobs: false, jobsCutoff: "" };
 let calendar = null, map = null, calDate = null;
 
 const role = () => state.user?.role;
@@ -79,16 +79,37 @@ const activeEmps = () => state.employees.filter((e) => e.active !== false);
 // โหลดข้อมูล + ติดตามแบบ realtime: ข้อมูลเปลี่ยนที่เครื่องไหน ทุกเครื่องที่เปิดอยู่เห็นทันทีโดยไม่ต้องรีเฟรช
 let unsubs = [], refreshTimer = null, dirty = false;
 const sortEmps = () => state.employees.sort((a, b) => TEAMS.indexOf(a.team) - TEAMS.indexOf(b.team) || (a.empCode || "").localeCompare(b.empCode || ""));
-function stopListening() { unsubs.forEach((u) => u()); unsubs = []; clearTimeout(refreshTimer); }
+// ประหยัดโควตา Firestore: ตอนเปิดเว็บโหลดงานย้อนหลัง 1 ปี + งานในอนาคตก่อน (jobParts.recent)
+// งานเก่ากว่านั้น (jobParts.old) โหลดเพิ่มเมื่อมีคนค้นหา / เปิดหน้าที่ต้องใช้ประวัติทั้งหมด / ดูย้อนหลัง
+const jobParts = { recent: [], old: [] };
+let fullPromise = null;
+const mergeJobs = () => { state.jobs = jobParts.recent.concat(jobParts.old); };
+function stopListening() {
+  unsubs.forEach((u) => u()); unsubs = []; clearTimeout(refreshTimer);
+  fullPromise = null; state.fullJobs = false; jobParts.recent = []; jobParts.old = [];
+}
+function ensureFullJobs() {
+  if (state.fullJobs) return Promise.resolve();
+  if (fullPromise) return fullPromise;
+  fullPromise = new Promise((resolve, reject) => {
+    let first = true;
+    unsubs.push(api.subscribe("jobs", (docs) => {
+      jobParts.old = docs; mergeJobs(); state.fullJobs = true;
+      if (first) { first = false; resolve(); } else scheduleRefresh();
+    }, (err) => { fullPromise = null; if (first) { first = false; reject(err); } else console.warn(err); }, { where: ["startDate", "<", state.jobsCutoff] }));
+  });
+  return fullPromise;
+}
 async function loadAll() {
   stopListening();
+  state.jobsCutoff = addDays(today(), -365);
   await Promise.all(["jobs", "employees", "announcements"].map((col) => new Promise((resolve, reject) => {
     let first = true;
     unsubs.push(api.subscribe(col, (docs) => {
-      state[col] = docs;
+      if (col === "jobs") { jobParts.recent = docs; mergeJobs(); } else state[col] = docs;
       if (col === "employees") sortEmps();
       if (first) { first = false; resolve(); } else scheduleRefresh();
-    }, (err) => { if (first) { first = false; reject(err); } else console.warn(err); }));
+    }, (err) => { if (first) { first = false; reject(err); } else console.warn(err); }, col === "jobs" ? { where: ["startDate", ">=", state.jobsCutoff] } : undefined));
   })));
   // ค่าตั้งค่าของแอดมิน: โหลดไม่ได้ (เช่น ยังไม่ได้เผยแพร่ Rules) ก็ไม่ให้แอปล่ม ใช้ค่าตั้งต้นแทน
   await new Promise((resolve) => {
@@ -115,10 +136,16 @@ function refreshView() {
 }
 view.addEventListener("focusout", () => { if (dirty) scheduleRefresh(); });
 async function saveJob(id, data) {
-  if (id) { await api.update("jobs", id, data); const j = findJob(id); if (j) Object.assign(j, data); return id; }
-  const item = await api.add("jobs", data);
-  if (!findJob(item.id)) state.jobs.push(item);
-  return item.id;
+  let rid = id;
+  if (id) { await api.update("jobs", id, data); const j = findJob(id); if (j) Object.assign(j, data); }
+  else {
+    const item = await api.add("jobs", data);
+    if (!findJob(item.id)) state.jobs.push(item);
+    rid = item.id;
+  }
+  // งานที่ลงวันที่เก่ากว่า 1 ปี จะไม่อยู่ในชุดที่โหลดตอนเปิดเว็บ → โหลดประวัติเก่าเพิ่มเพื่อให้ยังเห็นงานนี้
+  if (!state.fullJobs && data.startDate && data.startDate < state.jobsCutoff) ensureFullJobs().catch(() => {});
+  return rid;
 }
 /* ================================================================ auth / boot */
 // ล็อกอินด้วย "ชื่อผู้ใช้ + รหัสผ่าน": Firebase ต้องการรูปแบบอีเมล จึงต่อท้ายชื่อผู้ใช้ด้วยโดเมนภายในให้อัตโนมัติ (ผู้ใช้ไม่ต้องรู้)
@@ -213,17 +240,17 @@ const routes = [
   [/^#\/jobs$/, viewJobs, "jobs"],
   [/^#\/calendar$/, viewCalendar, "calendar"],
   [/^#\/job\/new$/, () => viewJobForm(null), "new"],
-  [/^#\/job\/([^/]+)$/, viewJobDetail, "jobs"],
-  [/^#\/job\/([^/]+)\/edit$/, viewJobForm, "jobs"],
-  [/^#\/job\/([^/]+)\/report$/, viewReport, "jobs"],
+  [/^#\/job\/([^/]+)$/, viewJobDetail, "jobs", "job"],
+  [/^#\/job\/([^/]+)\/edit$/, viewJobForm, "jobs", "job"],
+  [/^#\/job\/([^/]+)\/report$/, viewReport, "jobs", "job"],
   [/^#\/announcements$/, viewAnnouncements, "announcements"],
-  [/^#\/employees$/, viewEmployees, "employees"],
+  [/^#\/employees$/, viewEmployees, "employees", "full"],
   [/^#\/employee\/new$/, () => viewEmployeeForm(null), "employees"],
-  [/^#\/employee\/([^/]+)$/, viewEmployeeDetail, "employees"],
-  [/^#\/employee\/([^/]+)\/edit$/, viewEmployeeForm, "employees"],
+  [/^#\/employee\/([^/]+)$/, viewEmployeeDetail, "employees", "full"],
+  [/^#\/employee\/([^/]+)\/edit$/, viewEmployeeForm, "employees", "full"],
   [/^#\/trainings$/, viewTrainings, "trainings"],
   [/^#\/users$/, viewUsers, "users"],
-  [/^#\/import$/, viewImport, "users"],
+  [/^#\/import$/, viewImport, "users", "full"],
   [/^#\/settings$/, viewSettings, "users"],
 ];
 function cleanup() {
@@ -235,12 +262,19 @@ function route(opts) {
   if (!state.user) return;
   cleanup();
   const h = location.hash || "#/jobs";
-  for (const [re, fn, nav] of routes) {
+  for (const [re, fn, nav, need] of routes) {
     const m = h.match(re);
     if (m) {
       $$("#nav a").forEach((a) => a.classList.toggle("active", a.dataset.nav === nav));
       // ปุ่ม + ลอย (มือถือ) ในหน้ารายการงาน/ปฏิทิน/รายละเอียดงาน
       $("#fab").hidden = !(can.edit() && (/^#\/(jobs|calendar)$/.test(h) || /^#\/job\/[^/]+$/.test(h)) && h !== "#/job/new");
+      // หน้าที่ต้องใช้ประวัติงานทั้งหมด (หรือเปิดงานเก่าที่ยังไม่ได้โหลด) → โหลดงานเก่าก่อนค่อยวาดหน้า
+      if (!state.fullJobs && (need === "full" || (need === "job" && !findJob(decodeURIComponent(m[1]))))) {
+        view.innerHTML = `<div class="panel empty">กำลังโหลดประวัติงานเก่า…</div>`;
+        ensureFullJobs().then(() => { if ((location.hash || "#/jobs") === h) route({ keep: true }); })
+          .catch((e) => { view.innerHTML = `<div class="panel empty">โหลดประวัติงานเก่าไม่สำเร็จ (${esc(e.code || e.message)})<br><a href="#/jobs">กลับหน้าหลัก</a></div>`; });
+        return;
+      }
       fn(...m.slice(1).map(decodeURIComponent));
       if (!(opts && opts.keep)) window.scrollTo(0, 0);
       return;
@@ -290,14 +324,24 @@ function viewJobs() {
       <input id="fmonth" type="month" value="${esc(jf.month)}" title="กรองตามเดือน">
       ${state.user.employeeId ? `<label class="chk"><input type="checkbox" id="fmine" ${jf.mine ? "checked" : ""}> งานของฉัน</label>` : "<span></span>"}
     </div>
+    <div id="oldNote"></div>
     <div id="jobList"></div>`;
   const upd = (k, v) => { jf[k] = v; jf.page = 1; renderJobList(); };
-  $("#fq").addEventListener("input", (e) => upd("q", e.target.value));
+  // ค้นหา หรือเลือกเดือนที่เก่ากว่า 1 ปี → โหลดประวัติเก่าเพิ่ม (ครั้งเดียวต่อรอบการเปิดเว็บ)
+  const needOld = () => jf.q.trim() || (jf.month && jf.month < state.jobsCutoff.slice(0, 7));
+  const loadOld = () => {
+    if (state.fullJobs) return;
+    ensureFullJobs().then(() => { if ($("#jobList")) renderJobList(); }).catch(() => { if ($("#oldNote")) $("#oldNote").innerHTML = `<p class="muted small" style="color:var(--bad)">โหลดงานเก่าไม่สำเร็จ ลองใหม่อีกครั้ง</p>`; });
+    renderJobList();
+  };
+  window.__loadOldJobs = loadOld;
+  $("#fq").addEventListener("input", (e) => { upd("q", e.target.value); if (needOld()) loadOld(); });
   $("#ftype").addEventListener("change", (e) => upd("type", e.target.value));
   $("#fstatus").addEventListener("change", (e) => upd("status", e.target.value));
-  $("#fmonth").addEventListener("change", (e) => upd("month", e.target.value));
+  $("#fmonth").addEventListener("change", (e) => { upd("month", e.target.value); if (needOld()) loadOld(); });
   $("#fmine")?.addEventListener("change", (e) => upd("mine", e.target.checked));
   renderJobList();
+  if (needOld()) loadOld();
 }
 function filteredJobs() {
   const q = jf.q.trim().toLowerCase();
@@ -327,7 +371,15 @@ function jobCard(j) {
     <div class="jc-meta">${typeChip(j.jobType)}${j.province ? `<span>${esc(j.province)}</span>` : ""}${n ? `<span>${n} คน</span>` : ""}${j.reportedAt ? `<span>มี Report แล้ว</span>` : ""}</div>
   </a>`;
 }
+function renderOldNote() {
+  const el = $("#oldNote"); if (!el) return;
+  el.innerHTML = state.fullJobs ? "" : fullPromise
+    ? `<p class="muted small">กำลังโหลดงานเก่า…</p>`
+    : `<p class="muted small">แสดงงานย้อนหลัง 1 ปีและงานล่วงหน้า · <button type="button" class="btn sm" id="loadOldBtn">โหลดงานเก่าทั้งหมด</button></p>`;
+  $("#loadOldBtn")?.addEventListener("click", () => window.__loadOldJobs && window.__loadOldJobs());
+}
 function renderJobList() {
+  renderOldNote();
   const list = filteredJobs(), per = 20, pages = Math.max(1, Math.ceil(list.length / per));
   jf.page = Math.min(jf.page, pages);
   const slice = list.slice((jf.page - 1) * per, jf.page * per);
@@ -349,6 +401,8 @@ function viewCalendar() {
   calendar = new FullCalendar.Calendar($("#cal"), {
     initialView: mobile ? "listMonth" : "dayGridMonth",
     initialDate: calDate || undefined,
+    // เลื่อนดูเดือนที่เก่ากว่า 1 ปี → โหลดงานเก่าเพิ่มแล้ววาดใหม่
+    datesSet: (info) => { if (!state.fullJobs && info.startStr.slice(0, 10) < state.jobsCutoff) ensureFullJobs().then(scheduleRefresh).catch(() => {}); },
     locale: "th",
     firstDay: 0,
     height: "auto",

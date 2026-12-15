@@ -24,7 +24,7 @@ async function createFirebaseApi(cfg) {
   let db;
   try { db = fsMod.initializeFirestore(app, { localCache: fsMod.persistentLocalCache({ tabManager: fsMod.persistentMultipleTabManager() }) }); }
   catch (e) { console.warn("local cache unavailable, using memory only", e); db = fsMod.getFirestore(app); }
-  const { collection, getDocs, getDoc, doc, addDoc, setDoc, updateDoc, deleteDoc, onSnapshot } = fsMod;
+  const { collection, getDocs, getDoc, doc, addDoc, setDoc, updateDoc, deleteDoc, onSnapshot, query, where } = fsMod;
 
   return {
     // cb(user|null, errorMessage?)
@@ -79,8 +79,11 @@ async function createFirebaseApi(cfg) {
       return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
     },
     // ติดตามข้อมูลแบบ realtime: cb(รายการทั้งหมด) ถูกเรียกครั้งแรกเมื่อโหลดเสร็จ และทุกครั้งที่ข้อมูลเปลี่ยน; คืนฟังก์ชันยกเลิก
-    subscribe(col, cb, onErr) {
-      return onSnapshot(collection(db, col), (snap) => cb(snap.docs.map((d) => ({ id: d.id, ...d.data() }))), (e) => onErr && onErr(e));
+    // opts.where = [field, op, value] → ดึงเฉพาะเอกสารที่ตรงเงื่อนไข (นับค่าอ่านเฉพาะที่ได้กลับมา)
+    subscribe(col, cb, onErr, opts) {
+      const ref = collection(db, col);
+      const q = opts && opts.where ? query(ref, where(...opts.where)) : ref;
+      return onSnapshot(q, (snap) => cb(snap.docs.map((d) => ({ id: d.id, ...d.data() }))), (e) => onErr && onErr(e));
     },
     async add(col, data) {
       const ref = await addDoc(collection(db, col), data);
@@ -109,7 +112,15 @@ function createDemoApi() {
   const listeners = [];
 
   const subs = [];
-  const notify = (col) => subs.filter((s) => s.col === col).forEach((s) => s.cb(structuredClone(db[col] || [])));
+  const pick = (col, opts) => {
+    let rows = structuredClone(db[col] || []);
+    if (opts && opts.where) {
+      const [f, op, v] = opts.where;
+      rows = rows.filter((r) => (op === ">=" ? r[f] >= v : op === "<" ? r[f] < v : op === ">" ? r[f] > v : op === "<=" ? r[f] <= v : r[f] === v));
+    }
+    return rows;
+  };
+  const notify = (col) => subs.filter((s) => s.col === col).forEach((s) => s.cb(pick(col, s.opts)));
   function save() { localStorage.setItem(KEY, JSON.stringify(db)); }
   // แท็บอื่นของเบราว์เซอร์เดียวกันแก้ข้อมูล → อัปเดตแท็บนี้ทันที (จำลอง realtime ในโหมดทดลอง)
   window.addEventListener("storage", (ev) => {
@@ -153,10 +164,10 @@ function createDemoApi() {
       u.password = next; save();
     },
     list: (col) => later(db[col] || []),
-    subscribe(col, cb) {
-      const s = { col, cb };
+    subscribe(col, cb, onErr, opts) {
+      const s = { col, cb, opts };
       subs.push(s);
-      setTimeout(() => subs.includes(s) && cb(structuredClone(db[col] || [])));
+      setTimeout(() => subs.includes(s) && cb(pick(col, opts)));
       return () => { const i = subs.indexOf(s); if (i >= 0) subs.splice(i, 1); };
     },
     async add(col, data) {
