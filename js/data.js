@@ -1,4 +1,4 @@
-// ชั้นข้อมูล: หน้าเว็บเรียกผ่าน `api` อย่างเดียว
+﻿// ชั้นข้อมูล: หน้าเว็บเรียกผ่าน `api` อย่างเดียว
 // - โหมด firebase : เมื่อกรอก js/config.js แล้ว → Firebase Auth + Cloud Firestore
 // - โหมด demo     : ยังไม่กรอก config → เก็บใน localStorage ของเบราว์เซอร์ (ไว้ทดลองหน้าบ้าน)
 //
@@ -21,7 +21,7 @@ async function createFirebaseApi(cfg) {
   const app = appMod.initializeApp(cfg);
   const auth = authMod.getAuth(app);
   const db = fsMod.getFirestore(app);
-  const { collection, getDocs, getDoc, doc, addDoc, updateDoc, deleteDoc } = fsMod;
+  const { collection, getDocs, getDoc, doc, addDoc, updateDoc, deleteDoc, onSnapshot } = fsMod;
 
   return {
     // cb(user|null, errorMessage?)
@@ -47,6 +47,10 @@ async function createFirebaseApi(cfg) {
       const snap = await getDocs(collection(db, col));
       return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
     },
+    // ติดตามข้อมูลแบบ realtime: cb(รายการทั้งหมด) ถูกเรียกครั้งแรกเมื่อโหลดเสร็จ และทุกครั้งที่ข้อมูลเปลี่ยน; คืนฟังก์ชันยกเลิก
+    subscribe(col, cb, onErr) {
+      return onSnapshot(collection(db, col), (snap) => cb(snap.docs.map((d) => ({ id: d.id, ...d.data() }))), (e) => onErr && onErr(e));
+    },
     async add(col, data) {
       const ref = await addDoc(collection(db, col), data);
       return { id: ref.id, ...data };
@@ -70,7 +74,15 @@ function createDemoApi() {
   if (!db) { db = seed(); save(); }
   const listeners = [];
 
+  const subs = [];
+  const notify = (col) => subs.filter((s) => s.col === col).forEach((s) => s.cb(structuredClone(db[col] || [])));
   function save() { localStorage.setItem(KEY, JSON.stringify(db)); }
+  // แท็บอื่นของเบราว์เซอร์เดียวกันแก้ข้อมูล → อัปเดตแท็บนี้ทันที (จำลอง realtime ในโหมดทดลอง)
+  window.addEventListener("storage", (ev) => {
+    if (ev.key !== KEY) return;
+    try { db = JSON.parse(ev.newValue) || db; } catch { return; }
+    ["jobs", "employees", "announcements"].forEach(notify);
+  });
   const later = (v) => new Promise((r) => setTimeout(() => r(v === undefined ? v : structuredClone(v)), 80));
   function current() {
     const u = USERS.find((x) => x.email === sessionStorage.getItem(SKEY));
@@ -91,18 +103,24 @@ function createDemoApi() {
     async logout() { sessionStorage.removeItem(SKEY); emit(); },
     async resetPassword() { await later(); },
     list: (col) => later(db[col] || []),
+    subscribe(col, cb) {
+      const s = { col, cb };
+      subs.push(s);
+      setTimeout(() => subs.includes(s) && cb(structuredClone(db[col] || [])));
+      return () => { const i = subs.indexOf(s); if (i >= 0) subs.splice(i, 1); };
+    },
     async add(col, data) {
       const item = { id: crypto.randomUUID().slice(0, 12), ...data };
-      (db[col] ||= []).push(item); save();
+      (db[col] ||= []).push(item); save(); notify(col);
       return later(item);
     },
     async update(col, id, data) {
       const it = (db[col] || []).find((x) => x.id === id);
       if (!it) throw new Error("not found");
-      Object.assign(it, data); save();
+      Object.assign(it, data); save(); notify(col);
       return later();
     },
-    async remove(col, id) { db[col] = (db[col] || []).filter((x) => x.id !== id); save(); return later(); },
+    async remove(col, id) { db[col] = (db[col] || []).filter((x) => x.id !== id); save(); notify(col); return later(); },
     resetDemo() { localStorage.removeItem(KEY); location.reload(); },
   };
 }

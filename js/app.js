@@ -75,16 +75,41 @@ const findEmp = (id) => state.employees.find((e) => e.id === id);
 const empName = (id) => findEmp(id)?.name || "(ไม่พบชื่อ)";
 const activeEmps = () => state.employees.filter((e) => e.active !== false);
 
+// โหลดข้อมูล + ติดตามแบบ realtime: ข้อมูลเปลี่ยนที่เครื่องไหน ทุกเครื่องที่เปิดอยู่เห็นทันทีโดยไม่ต้องรีเฟรช
+let unsubs = [], refreshTimer = null, dirty = false;
+const sortEmps = () => state.employees.sort((a, b) => TEAMS.indexOf(a.team) - TEAMS.indexOf(b.team) || (a.empCode || "").localeCompare(b.empCode || ""));
+function stopListening() { unsubs.forEach((u) => u()); unsubs = []; clearTimeout(refreshTimer); }
 async function loadAll() {
-  const [jobs, employees, announcements] = await Promise.all([api.list("jobs"), api.list("employees"), api.list("announcements")]);
-  Object.assign(state, { jobs, employees, announcements });
-  state.employees.sort((a, b) => TEAMS.indexOf(a.team) - TEAMS.indexOf(b.team) || (a.empCode || "").localeCompare(b.empCode || ""));
+  stopListening();
+  await Promise.all(["jobs", "employees", "announcements"].map((col) => new Promise((resolve, reject) => {
+    let first = true;
+    unsubs.push(api.subscribe(col, (docs) => {
+      state[col] = docs;
+      if (col === "employees") sortEmps();
+      if (first) { first = false; resolve(); } else scheduleRefresh();
+    }, (err) => { if (first) { first = false; reject(err); } else console.warn(err); }));
+  })));
 }
+function scheduleRefresh() { clearTimeout(refreshTimer); refreshTimer = setTimeout(refreshView, 250); }
+// วาดหน้าปัจจุบันใหม่เมื่อข้อมูลเปลี่ยน — แต่ไม่วาดทับตอนกำลังกรอกฟอร์ม/พิมพ์/เปิดหน้าต่างย่อย เพื่อไม่ให้ข้อมูลที่พิมพ์หาย
+function refreshView() {
+  if (!state.user) return;
+  const h = location.hash || "#/jobs", ae = document.activeElement;
+  const editing = /^#\/job\/new$|\/edit$|\/report$|^#\/employee\/new$/.test(h);
+  const typing = ae && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName) && view.contains(ae);
+  if (editing || typing || !$("#modal").hidden) { dirty = !editing; return; }
+  dirty = false;
+  const y = window.scrollY;
+  route({ keep: true });
+  window.scrollTo(0, y);
+}
+view.addEventListener("focusout", () => { if (dirty) scheduleRefresh(); });
 async function saveJob(id, data) {
-  if (id) { await api.update("jobs", id, data); Object.assign(findJob(id), data); return id; }
-  const item = await api.add("jobs", data); state.jobs.push(item); return item.id;
+  if (id) { await api.update("jobs", id, data); const j = findJob(id); if (j) Object.assign(j, data); return id; }
+  const item = await api.add("jobs", data);
+  if (!findJob(item.id)) state.jobs.push(item);
+  return item.id;
 }
-
 /* ================================================================ auth / boot */
 const AUTH_ERR = {
   "auth/invalid-credential": "อีเมลหรือรหัสผ่านไม่ถูกต้อง",
@@ -132,6 +157,7 @@ api.onAuthChange(async (user, err) => {
   $("#boot").hidden = true;
   cleanup();
   if (!user) {
+    stopListening();
     state.user = null;
     $("#app").hidden = true; $("#login").hidden = false;
     if (err) showLoginError(err);
@@ -171,7 +197,7 @@ function cleanup() {
   if (map) { map.remove(); map = null; }
   closeModal();
 }
-function route() {
+function route(opts) {
   if (!state.user) return;
   cleanup();
   const h = location.hash || "#/jobs";
@@ -182,13 +208,13 @@ function route() {
       // ปุ่ม + ลอย (มือถือ) ในหน้ารายการงาน/ปฏิทิน/รายละเอียดงาน
       $("#fab").hidden = !(can.edit() && (/^#\/(jobs|calendar)$/.test(h) || /^#\/job\/[^/]+$/.test(h)) && h !== "#/job/new");
       fn(...m.slice(1).map(decodeURIComponent));
-      window.scrollTo(0, 0);
+      if (!(opts && opts.keep)) window.scrollTo(0, 0);
       return;
     }
   }
   location.hash = "#/jobs";
 }
-window.addEventListener("hashchange", route);
+window.addEventListener("hashchange", () => route());
 const notFound = () => (view.innerHTML = `<div class="panel empty">ไม่พบข้อมูล <br><a href="#/jobs">กลับหน้าหลัก</a></div>`);
 const denied = () => (view.innerHTML = `<div class="panel empty">บัญชีของคุณไม่มีสิทธิ์ใช้หน้านี้</div>`);
 
@@ -933,8 +959,8 @@ function annForm(a) {
     if (!d.title) { e.textContent = "กรุณากรอกหัวข้อ"; e.hidden = false; return; }
     if ((d.link && !safeUrl(d.link)) || (d.imageUrl && !safeUrl(d.imageUrl))) { e.textContent = "ลิงก์ต้องขึ้นต้นด้วย http:// หรือ https://"; e.hidden = false; return; }
     await busy($("button.primary", f), async () => {
-      if (a) { await api.update("announcements", a.id, d); Object.assign(a, d); }
-      else { Object.assign(d, { author: state.user.name, createdAt: new Date().toISOString() }); state.announcements.push(await api.add("announcements", d)); }
+      if (a) { await api.update("announcements", a.id, d); const cur = state.announcements.find((x) => x.id === a.id); if (cur) Object.assign(cur, d); }
+      else { Object.assign(d, { author: state.user.name, createdAt: new Date().toISOString() }); const it = await api.add("announcements", d); if (!state.announcements.some((x) => x.id === it.id)) state.announcements.push(it); }
       closeModal(); toast("บันทึกแล้ว"); viewAnnouncements();
     });
   });
@@ -1071,8 +1097,8 @@ function viewEmployeeForm(id) {
     if (d.photoUrl && !safeUrl(d.photoUrl)) { p.textContent = "ลิงก์รูปต้องขึ้นต้นด้วย https://"; p.hidden = false; return; }
     await busy($("button.primary", f), async () => {
       let nid = id;
-      if (id) { await api.update("employees", id, d); Object.assign(e, d); }
-      else { const item = await api.add("employees", { ...d, trainings: {} }); state.employees.push(item); nid = item.id; }
+      if (id) { await api.update("employees", id, d); const cur = findEmp(id); if (cur) Object.assign(cur, d); }
+      else { const item = await api.add("employees", { ...d, trainings: {} }); if (!findEmp(item.id)) state.employees.push(item); nid = item.id; }
       toast("บันทึกแล้ว"); location.hash = "#/employee/" + nid;
     });
   });
