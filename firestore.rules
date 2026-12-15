@@ -44,6 +44,12 @@ service cloud.firestore {
       allow write: if isEditor();
     }
 
+    // รายการที่แอดมินตั้งค่าได้ (ประเภทงาน / ข้อความลัดรายละเอียดงาน)
+    match /settings/{id} {
+      allow read: if isMember();
+      allow write: if isAdmin();
+    }
+
     // อย่างอื่นปิดหมด
     match /{document=**} {
       allow read, write: if false;

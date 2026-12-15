@@ -78,6 +78,7 @@ async function createFirebaseApi(cfg) {
       return { id: ref.id, ...data };
     },
     update: (col, id, data) => updateDoc(doc(db, col, id), data),
+    set: (col, id, data) => setDoc(doc(db, col, id), data),
     remove: (col, id) => deleteDoc(doc(db, col, id)),
   };
 }
@@ -105,7 +106,7 @@ function createDemoApi() {
   window.addEventListener("storage", (ev) => {
     if (ev.key !== KEY) return;
     try { db = JSON.parse(ev.newValue) || db; } catch { return; }
-    ["jobs", "employees", "announcements"].forEach(notify);
+    ["jobs", "employees", "announcements", "settings"].forEach(notify);
   });
   const later = (v) => new Promise((r) => setTimeout(() => r(v === undefined ? v : structuredClone(v)), 80));
   function current() {
@@ -158,6 +159,11 @@ function createDemoApi() {
       if (!it) throw new Error("not found");
       Object.assign(it, data); save(); notify(col);
       return later();
+    },
+    async set(col, id, data) {
+      const arr = (db[col] ||= []), it = arr.find((x) => x.id === id);
+      if (it) { for (const k of Object.keys(it)) delete it[k]; Object.assign(it, { id }, data); } else arr.push({ id, ...data });
+      save(); notify(col); return later();
     },
     async remove(col, id) { db[col] = (db[col] || []).filter((x) => x.id !== id); save(); notify(col); return later(); },
     resetDemo() { localStorage.removeItem(KEY); location.reload(); },

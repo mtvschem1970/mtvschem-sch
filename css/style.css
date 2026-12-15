@@ -363,3 +363,8 @@ input.big { font-size: 1.1rem; padding: .8rem .9rem; }
 @media (max-width: 760px) { .filters:has(#erank) { grid-template-columns: 1fr 1fr !important; } .filters:has(#erank) #eq { grid-column: 1 / -1; } }
 
 .status.nostaff { background: var(--warn); color: #fff; border-color: var(--warn); }
+
+.set-row { display: flex; gap: .4rem; align-items: center; margin-bottom: .45rem; }
+.set-row input[type=text] { flex: 1; min-width: 0; }
+.set-row input[type=color] { width: 42px; height: 38px; padding: 2px; flex: none; }
+.set-row .btn { flex: none; }

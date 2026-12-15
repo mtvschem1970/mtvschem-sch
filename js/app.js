@@ -1,5 +1,5 @@
 ﻿import { api, MODE } from "./data.js";
-import { PROVINCES, JOB_TYPES, LEGACY_JOB_TYPES, typeColor, STATUSES, TEAMS, ROLES, COURSES, TRAINING_STATUS, DETAIL_SNIPPETS, LEVELS, XP_EXCLUDE_TYPES } from "./constants.js";
+import { PROVINCES, JOB_TYPES, LEGACY_JOB_TYPES, typeColor, STATUSES, TEAMS, ROLES, COURSES, TRAINING_STATUS, DETAIL_SNIPPETS, LEVELS, XP_EXCLUDE_TYPES, DEFAULT_JOB_TYPES, DEFAULT_SNIPPETS, applySettings } from "./constants.js";
 
 /* ================================================================ helpers */
 const $ = (s, el = document) => el.querySelector(s);
@@ -61,7 +61,7 @@ async function busy(btn, fn) {
 }
 
 /* ================================================================ state & permissions */
-const state = { user: null, jobs: [], employees: [], announcements: [] };
+const state = { user: null, jobs: [], employees: [], announcements: [], settings: null };
 let calendar = null, map = null, calDate = null;
 
 const role = () => state.user?.role;
@@ -89,13 +89,22 @@ async function loadAll() {
       if (first) { first = false; resolve(); } else scheduleRefresh();
     }, (err) => { if (first) { first = false; reject(err); } else console.warn(err); }));
   })));
+  // ค่าตั้งค่าของแอดมิน: โหลดไม่ได้ (เช่น ยังไม่ได้เผยแพร่ Rules) ก็ไม่ให้แอปล่ม ใช้ค่าตั้งต้นแทน
+  await new Promise((resolve) => {
+    let first = true;
+    unsubs.push(api.subscribe("settings", (docs) => {
+      state.settings = docs.find((d) => d.id === "lists") || null;
+      applySettings(state.settings);
+      if (first) { first = false; resolve(); } else scheduleRefresh();
+    }, (err) => { console.warn("settings", err); if (first) { first = false; resolve(); } }));
+  });
 }
 function scheduleRefresh() { clearTimeout(refreshTimer); refreshTimer = setTimeout(refreshView, 250); }
 // วาดหน้าปัจจุบันใหม่เมื่อข้อมูลเปลี่ยน — แต่ไม่วาดทับตอนกำลังกรอกฟอร์ม/พิมพ์/เปิดหน้าต่างย่อย เพื่อไม่ให้ข้อมูลที่พิมพ์หาย
 function refreshView() {
   if (!state.user) return;
   const h = location.hash || "#/jobs", ae = document.activeElement;
-  const editing = /^#\/job\/new$|\/edit$|\/report$|^#\/employee\/new$|^#\/import$/.test(h);
+  const editing = /^#\/job\/new$|\/edit$|\/report$|^#\/employee\/new$|^#\/import$|^#\/settings$/.test(h);
   const typing = ae && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName) && view.contains(ae);
   if (editing || typing || !$("#modal").hidden) { dirty = !editing; return; }
   dirty = false;
@@ -193,6 +202,7 @@ const routes = [
   [/^#\/trainings$/, viewTrainings, "trainings"],
   [/^#\/users$/, viewUsers, "users"],
   [/^#\/import$/, viewImport, "users"],
+  [/^#\/settings$/, viewSettings, "users"],
 ];
 function cleanup() {
   if (calendar) { calDate = calendar.getDate(); calendar.destroy(); calendar = null; }
@@ -1122,6 +1132,77 @@ const USER_ERR = {
   "auth/wrong-password": "รหัสผ่านเดิมไม่ถูกต้อง", "auth/invalid-credential": "รหัสผ่านเดิมไม่ถูกต้อง", "auth/weak-password": "รหัสผ่านใหม่สั้นเกินไป (อย่างน้อย 6 ตัว)",
 };
 const userErr = (e) => USER_ERR[e.code] || USER_ERR[String(e.message).split(" ")[0]] || (e.code || e.message);
+/* ================================================================ ตั้งค่ารายการ (แอดมิน) */
+function viewSettings() {
+  if (!can.admin()) return denied();
+  let types = JOB_TYPES.map((t) => ({ ...t })), snips = [...DETAIL_SNIPPETS];
+  const LOCKED = new Set(XP_EXCLUDE_TYPES); // ชื่อที่ระบบใช้คำนวณเลเวล/วันหยุด — เปลี่ยนสีได้ แต่ลบ/เปลี่ยนชื่อไม่ได้
+  const sync = () => {
+    $$("[data-ti]").forEach((r) => { const t = types[+r.dataset.ti]; t.name = $("[data-tn]", r).value; t.color = $("[data-tc]", r).value; });
+    $$("[data-si]").forEach((r) => { snips[+r.dataset.si] = $("input", r).value; });
+  };
+  const move = (arr, i, d) => { const j = i + d; if (j >= 0 && j < arr.length) [arr[i], arr[j]] = [arr[j], arr[i]]; };
+  function draw() {
+    view.innerHTML = `
+      <a class="back" href="#/users">← กลับ</a>
+      <div class="page-head"><h1>ตั้งค่ารายการ</h1><button class="btn primary" id="setSave">บันทึก</button></div>
+      <div class="panel">
+        <h2 style="margin-top:0">ประเภทงาน</h2>
+        <p class="muted small">ใช้ในหน้ากรอกแผนงาน สีบนปฏิทิน และตัวกรอง · ถ้าลบหรือเปลี่ยนชื่อประเภท งานเก่าที่ใช้ชื่อเดิมจะยังแสดงและกรองได้ตามปกติ</p>
+        ${types.map((t, i) => `<div class="set-row" data-ti="${i}">
+          <input type="color" data-tc value="${esc(t.color)}" aria-label="สี">
+          <input type="text" data-tn value="${esc(t.name)}" ${LOCKED.has(t.name) ? "readonly" : ""} placeholder="ชื่อประเภทงาน">
+          <button type="button" class="btn sm" data-act="tup" data-i="${i}" aria-label="เลื่อนขึ้น">↑</button>
+          <button type="button" class="btn sm" data-act="tdown" data-i="${i}" aria-label="เลื่อนลง">↓</button>
+          ${LOCKED.has(t.name) ? `<span class="btn sm" style="visibility:hidden">✕</span>` : `<button type="button" class="btn sm" data-act="tdel" data-i="${i}" aria-label="ลบ">✕</button>`}
+        </div>`).join("")}
+        <button type="button" class="btn sm" id="tAdd">+ เพิ่มประเภทงาน</button>
+        <p class="muted small" style="margin-top:.6rem">ประเภท ${[...LOCKED].map(esc).join(" / ")} ระบบใช้คำนวณเลเวลพนักงาน จึงลบหรือเปลี่ยนชื่อไม่ได้</p>
+      </div>
+      <div class="panel">
+        <h2 style="margin-top:0">รายละเอียดงานที่ทำบ่อย</h2>
+        <p class="muted small">แสดงในปุ่ม "เลือกจากรายการงานที่ทำบ่อย" · พิมพ์ __ (ขีดล่างสองตัว) ตรงที่ต้องการให้ช่างใส่ตัวเลขเอง</p>
+        ${snips.map((t, i) => `<div class="set-row" data-si="${i}">
+          <input type="text" value="${esc(t)}" placeholder="เช่น เปลี่ยนเมมเบรน __ ท่อน">
+          <button type="button" class="btn sm" data-act="sup" data-i="${i}" aria-label="เลื่อนขึ้น">↑</button>
+          <button type="button" class="btn sm" data-act="sdown" data-i="${i}" aria-label="เลื่อนลง">↓</button>
+          <button type="button" class="btn sm" data-act="sdel" data-i="${i}" aria-label="ลบ">✕</button>
+        </div>`).join("")}
+        <button type="button" class="btn sm" id="sAdd">+ เพิ่มรายการ</button>
+      </div>
+      <div class="form-actions"><button type="button" class="btn ghost" id="setReset">คืนค่าเริ่มต้น</button><button type="button" class="btn primary" id="setSave2">บันทึก</button></div>`;
+    $$("[data-act]").forEach((b) => (b.onclick = () => {
+      sync(); const i = +b.dataset.i, a = b.dataset.act;
+      if (a === "tup") move(types, i, -1); else if (a === "tdown") move(types, i, 1); else if (a === "tdel") types.splice(i, 1);
+      else if (a === "sup") move(snips, i, -1); else if (a === "sdown") move(snips, i, 1); else if (a === "sdel") snips.splice(i, 1);
+      draw();
+    }));
+    $("#tAdd").onclick = () => { sync(); types.push({ name: "", color: "#475569" }); draw(); $$("[data-tn]").pop().focus(); };
+    $("#sAdd").onclick = () => { sync(); snips.push(""); draw(); $$("[data-si] input").pop().focus(); };
+    $("#setReset").onclick = async () => {
+      if (!(await confirmBox("คืนรายการทั้งหมดเป็นค่าเริ่มต้น? (ต้องกดบันทึกอีกครั้งจึงจะมีผลจริง)", "คืนค่า"))) return;
+      types = DEFAULT_JOB_TYPES.map((t) => ({ ...t })); snips = [...DEFAULT_SNIPPETS]; draw();
+    };
+    $$("#setSave, #setSave2").forEach((b) => (b.onclick = () => save(b)));
+  }
+  async function save(btn) {
+    sync();
+    const ty = types.map((t) => ({ name: t.name.trim(), color: t.color })), sn = snips.map((x) => x.trim()).filter(Boolean);
+    if (!ty.length || ty.some((t) => !t.name)) return toast("ชื่อประเภทงานห้ามว่าง", "error");
+    if (new Set(ty.map((t) => t.name)).size !== ty.length) return toast("มีชื่อประเภทงานซ้ำกัน", "error");
+    const names = new Set(ty.map((t) => t.name));
+    // ประเภทเดิมที่ถูกลบ/เปลี่ยนชื่อ → เก็บเป็นประเภทเก่า เพื่อให้งานเก่ายังมีสีและกรองได้
+    const legacy = [...LEGACY_JOB_TYPES, ...JOB_TYPES].filter((t) => !names.has(t.name)).map((t) => ({ name: t.name, color: t.color }));
+    await busy(btn, async () => {
+      const data = { jobTypes: ty, snippets: sn, legacyTypes: legacy, updatedAt: new Date().toISOString(), updatedBy: state.user.name };
+      await api.set("settings", "lists", data);
+      state.settings = { id: "lists", ...data }; applySettings(state.settings);
+      toast("บันทึกการตั้งค่าแล้ว"); location.hash = "#/users";
+    });
+  }
+  draw();
+}
+
 async function viewUsers() {
   if (!can.admin()) return denied();
   view.innerHTML = `<div class="empty">กำลังโหลด…</div>`;
@@ -1130,7 +1211,7 @@ async function viewUsers() {
   users.sort((a, b) => (a.username || "").localeCompare(b.username || ""));
   const empName = (id) => findEmp(id)?.name || "";
   view.innerHTML = `
-    <div class="page-head"><h1>ผู้ใช้งานระบบ</h1><div><a class="btn" href="#/import">นำเข้าข้อมูลเก่า</a> <button class="btn primary" id="uAdd">+ เพิ่มผู้ใช้</button></div></div>
+    <div class="page-head"><h1>ผู้ใช้งานระบบ</h1><div><a class="btn" href="#/settings">ตั้งค่ารายการ</a> <a class="btn" href="#/import">นำเข้าข้อมูลเก่า</a> <button class="btn primary" id="uAdd">+ เพิ่มผู้ใช้</button></div></div>
     <div class="panel">
       ${users.map((u) => `
         <div class="emp-row" style="justify-content:space-between;gap:10px;flex-wrap:wrap">

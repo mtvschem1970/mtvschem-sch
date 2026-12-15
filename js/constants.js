@@ -90,3 +90,18 @@ export const LEVELS = [
   { lv: 9,  min: 850, title: "ทับทิม" },
   { lv: 10, min: 1300, title: "เพชร" },
 ];
+
+// ค่าตั้งต้น + ตัวนำค่าที่แอดมินตั้งไว้ (Firestore: settings/lists) มาใช้ — แก้อาร์เรย์เดิมในที่เดิม ทุกหน้าที่อ้างถึงจึงเห็นค่าใหม่ทันที
+export const DEFAULT_JOB_TYPES = JOB_TYPES.map((t) => ({ ...t }));
+export const DEFAULT_LEGACY_TYPES = LEGACY_JOB_TYPES.map((t) => ({ ...t }));
+export const DEFAULT_SNIPPETS = [...DETAIL_SNIPPETS];
+export function applySettings(s) {
+  const types = s && Array.isArray(s.jobTypes) && s.jobTypes.length ? s.jobTypes : DEFAULT_JOB_TYPES;
+  JOB_TYPES.splice(0, JOB_TYPES.length, ...types.map((t) => ({ name: String(t.name), color: t.color || "#475569" })));
+  const names = new Set(JOB_TYPES.map((t) => t.name));
+  const legacy = [...DEFAULT_LEGACY_TYPES, ...((s && s.legacyTypes) || [])];
+  const seen = new Set();
+  LEGACY_JOB_TYPES.splice(0, LEGACY_JOB_TYPES.length, ...legacy.filter((t) => t && t.name && !names.has(t.name) && !seen.has(t.name) && seen.add(t.name)).map((t) => ({ name: String(t.name), color: t.color || "#475569" })));
+  const snips = s && Array.isArray(s.snippets) ? s.snippets : DEFAULT_SNIPPETS;
+  DETAIL_SNIPPETS.splice(0, DETAIL_SNIPPETS.length, ...snips.map(String));
+}
