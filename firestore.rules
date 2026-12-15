@@ -34,7 +34,7 @@ service cloud.firestore {
             && profile().employeeId in resource.data.employeeIds
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
                  'status', 'statusReason', 'gpsLat', 'gpsLng', 'actualDays', 'actualHeadcount',
-                 'workStart', 'workEnd', 'issues', 'photos', 'driveFolderUrl', 'reportedAt', 'reportedBy']));
+                 'workStart', 'workEnd', 'issues', 'photos', 'driveFolderUrl', 'washCounts', 'reportedAt', 'reportedBy']));
     }
 
     match /employees/{empId} {

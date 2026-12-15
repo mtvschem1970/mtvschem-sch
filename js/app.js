@@ -1,6 +1,6 @@
 ﻿import { api, MODE } from "./data.js";
 import { DRIVE_UPLOAD_URL } from "./config.js";
-import { PROVINCES, JOB_TYPES, LEGACY_JOB_TYPES, typeColor, STATUSES, TEAMS, ROLES, COURSES, TRAINING_STATUS, DETAIL_SNIPPETS, LEVELS, XP_EXCLUDE_TYPES, DEFAULT_JOB_TYPES, DEFAULT_SNIPPETS, applySettings, PHOTO_PHASES, MAX_PHOTOS } from "./constants.js";
+import { PROVINCES, JOB_TYPES, LEGACY_JOB_TYPES, typeColor, STATUSES, TEAMS, ROLES, COURSES, TRAINING_STATUS, DETAIL_SNIPPETS, LEVELS, XP_EXCLUDE_TYPES, DEFAULT_JOB_TYPES, DEFAULT_SNIPPETS, applySettings, PHOTO_PHASES, MAX_PHOTOS, WASH_ITEMS, DEFAULT_WASH_ITEMS } from "./constants.js";
 
 /* ================================================================ helpers */
 const $ = (s, el = document) => el.querySelector(s);
@@ -411,6 +411,7 @@ function viewJobDetail(id) {
         </dl>
         <h3>ปัญหาที่พบ / บันทึกช่วยจำ</h3><p class="pre">${esc(j.issues) || "-"}</p>`
         : `<p class="muted">ยังไม่ได้บันทึก Report</p>`}
+      ${(() => { const wc = j.washCounts || {}, ks = washKeys(wc).filter((k) => Number(wc[k]) > 0); return ks.length ? `<h3>สรุปอุปกรณ์ที่ล้าง <span class="muted">(รวม ${ks.reduce((n, k) => n + Number(wc[k]), 0)} ตัว)</span></h3><dl class="grid-dl">${ks.map((k) => `<div><dt>${esc(k)}</dt><dd>${Number(wc[k])} ตัว</dd></div>`).join("")}</dl>` : ""; })()}
       ${photoGallery(j)}
       ${hasGps ? `<h3>พิกัด GPS <a class="small" target="_blank" rel="noopener" href="https://www.google.com/maps?q=${j.gpsLat},${j.gpsLng}">เปิดใน Google Maps ↗</a></h3><div id="map" class="map"></div>` : ""}
     </section>`;
@@ -908,6 +909,10 @@ function viewReport(id) {
       <label>สรุปจำนวนคน<input type="number" name="actualHeadcount" min="0" value="${esc(j.actualHeadcount ?? (j.employeeIds || []).length)}"></label>
       <label>เวลาเริ่มงาน<input type="datetime-local" name="workStart" value="${esc(defStart)}"></label>
       <label>เวลาจบงาน<input type="datetime-local" name="workEnd" value="${esc(defEnd)}"></label>
+      <div class="full">
+        <label>สรุปจำนวนอุปกรณ์ที่ล้าง <span class="hint">— ใส่เฉพาะที่ล้าง (ตัว)</span></label>
+        <div class="wash-grid">${washKeys(j.washCounts).map((k) => `<label class="wash-item"><span>${esc(k)}</span><input type="number" min="0" max="999" inputmode="numeric" data-wash="${esc(k)}" value="${esc((j.washCounts || {})[k] ?? "")}" placeholder="0"></label>`).join("") || '<span class="muted small">ยังไม่มีรายการ (แอดมินเพิ่มได้ที่ ผู้ใช้งาน → ตั้งค่ารายการ)</span>'}</div>
+      </div>
       <label class="full">ปัญหาที่พบ / บันทึกช่วยจำ<textarea name="issues" rows="4">${esc(j.issues)}</textarea></label>
       <div class="full" id="photoBox"></div>
       ${can.edit() ? `<label>ต้นทุนงานที่ประเมินไว้ (บาท)<input type="number" name="estCost" min="0" step="0.01" value="${esc(j.estCost ?? "")}"></label>` : ""}
@@ -1005,6 +1010,7 @@ function viewReport(id) {
       reportedAt: new Date().toISOString(), reportedBy: state.user.name,
     };
     if (can.edit() && f.estCost) d.estCost = numOrNull(f.estCost.value);
+    d.washCounts = Object.fromEntries($$("[data-wash]", f).map((i) => [i.dataset.wash, Math.max(0, Math.round(Number(i.value) || 0))]).filter(([, n]) => n > 0));
     if (photoOn || (j.photos && Object.keys(j.photos).length)) {
       d.photos = Object.fromEntries(PHOTO_PHASES.map((p) => [p.key, photos[p.key].filter((x) => x.id).map((x) => ({ id: x.id, cap: x.cap.trim() }))]));
       d.driveFolderUrl = folderUrl;
@@ -1016,6 +1022,9 @@ function viewReport(id) {
     });
   });
 }
+
+// รายการอุปกรณ์ที่ล้าง: ตามที่แอดมินตั้งไว้ + ชื่อเก่าที่เคยบันทึกไว้ในงานนี้ (กันข้อมูลหายถ้าแอดมินเปลี่ยนรายการ)
+const washKeys = (wc) => [...WASH_ITEMS, ...Object.keys(wc || {}).filter((k) => !WASH_ITEMS.includes(k))];
 
 /* ================================================================ รูปประกอบงาน (เก็บใน Google Drive ผ่าน Apps Script — ใน Firebase เก็บแค่ไอดีไฟล์ + คำอธิบาย) */
 const driveThumb = (id, w = 400) => `https://drive.google.com/thumbnail?id=${encodeURIComponent(id)}&sz=w${w}`;
@@ -1278,11 +1287,12 @@ const userErr = (e) => USER_ERR[e.code] || USER_ERR[String(e.message).split(" ")
 /* ================================================================ ตั้งค่ารายการ (แอดมิน) */
 function viewSettings() {
   if (!can.admin()) return denied();
-  let types = JOB_TYPES.map((t) => ({ ...t })), snips = [...DETAIL_SNIPPETS];
+  let types = JOB_TYPES.map((t) => ({ ...t })), snips = [...DETAIL_SNIPPETS], wash = [...WASH_ITEMS];
   const LOCKED = new Set(XP_EXCLUDE_TYPES); // ชื่อที่ระบบใช้คำนวณเลเวล/วันหยุด — เปลี่ยนสีได้ แต่ลบ/เปลี่ยนชื่อไม่ได้
   const sync = () => {
     $$("[data-ti]").forEach((r) => { const t = types[+r.dataset.ti]; t.name = $("[data-tn]", r).value; t.color = $("[data-tc]", r).value; });
     $$("[data-si]").forEach((r) => { snips[+r.dataset.si] = $("input", r).value; });
+    $$("[data-wi]").forEach((r) => { wash[+r.dataset.wi] = $("input", r).value; });
   };
   const move = (arr, i, d) => { const j = i + d; if (j >= 0 && j < arr.length) [arr[i], arr[j]] = [arr[j], arr[i]]; };
   function draw() {
@@ -1313,31 +1323,44 @@ function viewSettings() {
         </div>`).join("")}
         <button type="button" class="btn sm" id="sAdd">+ เพิ่มรายการ</button>
       </div>
+      <div class="panel">
+        <h2 style="margin-top:0">รายการอุปกรณ์ที่ล้าง (สรุปใน Report)</h2>
+        <p class="muted small">แสดงเป็นช่องกรอกจำนวน "ตัว" ในหน้า Report · ถ้าลบหรือเปลี่ยนชื่อ ตัวเลขที่เคยบันทึกในงานเก่าจะยังอยู่ครบ</p>
+        ${wash.map((t, i) => `<div class="set-row" data-wi="${i}">
+          <input type="text" value="${esc(t)}" placeholder="เช่น Condenser">
+          <button type="button" class="btn sm" data-act="wup" data-i="${i}" aria-label="เลื่อนขึ้น">↑</button>
+          <button type="button" class="btn sm" data-act="wdown" data-i="${i}" aria-label="เลื่อนลง">↓</button>
+          <button type="button" class="btn sm" data-act="wdel" data-i="${i}" aria-label="ลบ">✕</button>
+        </div>`).join("")}
+        <button type="button" class="btn sm" id="wAdd">+ เพิ่มรายการอุปกรณ์</button>
+      </div>
       <div class="form-actions"><button type="button" class="btn ghost" id="setReset">คืนค่าเริ่มต้น</button><button type="button" class="btn primary" id="setSave2">บันทึก</button></div>`;
     $$("[data-act]").forEach((b) => (b.onclick = () => {
       sync(); const i = +b.dataset.i, a = b.dataset.act;
       if (a === "tup") move(types, i, -1); else if (a === "tdown") move(types, i, 1); else if (a === "tdel") types.splice(i, 1);
       else if (a === "sup") move(snips, i, -1); else if (a === "sdown") move(snips, i, 1); else if (a === "sdel") snips.splice(i, 1);
+      else if (a === "wup") move(wash, i, -1); else if (a === "wdown") move(wash, i, 1); else if (a === "wdel") wash.splice(i, 1);
       draw();
     }));
     $("#tAdd").onclick = () => { sync(); types.push({ name: "", color: "#475569" }); draw(); $$("[data-tn]").pop().focus(); };
+    $("#wAdd").onclick = () => { sync(); wash.push(""); draw(); $$("[data-wi] input").pop().focus(); };
     $("#sAdd").onclick = () => { sync(); snips.push(""); draw(); $$("[data-si] input").pop().focus(); };
     $("#setReset").onclick = async () => {
       if (!(await confirmBox("คืนรายการทั้งหมดเป็นค่าเริ่มต้น? (ต้องกดบันทึกอีกครั้งจึงจะมีผลจริง)", "คืนค่า"))) return;
-      types = DEFAULT_JOB_TYPES.map((t) => ({ ...t })); snips = [...DEFAULT_SNIPPETS]; draw();
+      types = DEFAULT_JOB_TYPES.map((t) => ({ ...t })); snips = [...DEFAULT_SNIPPETS]; wash = [...DEFAULT_WASH_ITEMS]; draw();
     };
     $$("#setSave, #setSave2").forEach((b) => (b.onclick = () => save(b)));
   }
   async function save(btn) {
     sync();
-    const ty = types.map((t) => ({ name: t.name.trim(), color: t.color })), sn = snips.map((x) => x.trim()).filter(Boolean);
+    const ty = types.map((t) => ({ name: t.name.trim(), color: t.color })), sn = snips.map((x) => x.trim()).filter(Boolean), wn = [...new Set(wash.map((x) => x.trim()).filter(Boolean))];
     if (!ty.length || ty.some((t) => !t.name)) return toast("ชื่อประเภทงานห้ามว่าง", "error");
     if (new Set(ty.map((t) => t.name)).size !== ty.length) return toast("มีชื่อประเภทงานซ้ำกัน", "error");
     const names = new Set(ty.map((t) => t.name));
     // ประเภทเดิมที่ถูกลบ/เปลี่ยนชื่อ → เก็บเป็นประเภทเก่า เพื่อให้งานเก่ายังมีสีและกรองได้
     const legacy = [...LEGACY_JOB_TYPES, ...JOB_TYPES].filter((t) => !names.has(t.name)).map((t) => ({ name: t.name, color: t.color }));
     await busy(btn, async () => {
-      const data = { jobTypes: ty, snippets: sn, legacyTypes: legacy, updatedAt: new Date().toISOString(), updatedBy: state.user.name };
+      const data = { jobTypes: ty, snippets: sn, washItems: wn, legacyTypes: legacy, updatedAt: new Date().toISOString(), updatedBy: state.user.name };
       await api.set("settings", "lists", data);
       state.settings = { id: "lists", ...data }; applySettings(state.settings);
       toast("บันทึกการตั้งค่าแล้ว"); location.hash = "#/users";
