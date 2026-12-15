@@ -792,7 +792,7 @@ function viewJobForm(id) {
     $("#saveSum").innerHTML = `<b>${esc(t || "ยังไม่ใส่ชื่องาน")}</b><br>${s ? `${fmtDate(s)} · ${n} วัน` : "ยังไม่เลือกวัน"} · ${emps.length} คน`;
     $$(".jf-sec.invalid", f).forEach((x) => x.classList.remove("invalid"));
     // กรอกครบแล้วให้หัวข้อเป็นสีเขียว
-    const done = { "sec-title": !!t, "sec-type": !!jt, "sec-date": !!s, "sec-emp": emps.length > 0, "sec-detail": !!f.detail.value.trim() };
+    const done = { "sec-title": !!t && !!f.province.value, "sec-type": !!jt, "sec-date": !!f.startDate.value && !!f.endDate.value && !!f.departTime.value, "sec-emp": emps.length > 0, "sec-detail": !!f.detail.value.trim() };
     Object.entries(done).forEach(([k, v]) => $("#" + k).classList.toggle("done", v));
     saveDraft();
   }
