@@ -358,3 +358,5 @@ input.big { font-size: 1.1rem; padding: .8rem .9rem; }
 .lv-bar { height: 8px; background: #d3dbe6; border-radius: 99px; overflow: hidden; margin: .4rem 0 .25rem; }
 .lv-bar i { display: block; height: 100%; background: var(--accent); border-radius: 99px; }
 @media (max-width: 760px) { .filters:has(#erank) { grid-template-columns: 1fr 1fr !important; } .filters:has(#erank) #eq { grid-column: 1 / -1; } }
+
+.status.nostaff { background: var(--warn); color: #fff; border-color: var(--warn); }

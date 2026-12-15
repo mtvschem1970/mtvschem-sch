@@ -223,7 +223,8 @@ const denied = () => (view.innerHTML = `<div class="panel empty">บัญชี
 /* ================================================================ shared bits */
 // งานที่ยังไม่มีเลขที่เอกสาร (ไม่นับวันหยุด งานที่ยกเลิก/เลื่อน)
 const waitingDocNo = (j) => !(j.docNo || "").trim() && j.jobType !== "วันหยุด" && !["cancelled", "postponed"].includes(j.status);
-const docBadge = (j) => (waitingDocNo(j) ? `<span class="status docwait">รอหมายเลข</span>` : "");
+const noStaff = (j) => !(j.employeeIds || []).length && j.jobType !== "วันหยุด" && !["cancelled", "postponed"].includes(j.status);
+const docBadge = (j) => (waitingDocNo(j) ? `<span class="status docwait">รอหมายเลข</span>` : "") + (noStaff(j) ? `<span class="status nostaff">ยังไม่มีการลิสต์รายชื่อ</span>` : "");
 const statusBadge = (s) => { const st = STATUSES[s || "planned"]; return st ? `<span class="status" style="--c:${st.color}">${st.label}</span>` : ""; };
 const typeChip = (t) => (t ? `<span class="chip" style="--c:${typeColor(t)}">${esc(t)}</span>` : "");
 function showMap(el, lat, lng, label) {
