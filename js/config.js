@@ -13,4 +13,4 @@ export const firebaseConfig = {
 };
 
 // ลิงก์ Web App ของ Google Apps Script ที่รับรูปไปเก็บใน Google Drive (ดู apps-script/drive-upload.gs) — ว่างไว้ = ปิดการแนบรูป
-export const DRIVE_UPLOAD_URL = "";
+export const DRIVE_UPLOAD_URL = "https://script.google.com/macros/s/AKfycbwW1qL2wgq5qWz_NrviKDcUR1wm_-Dmj0b_nsDXpSVhxb1C_CjE6pClsmTdwbMLSnqPdA/exec";
