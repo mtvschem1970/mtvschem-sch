@@ -1,0 +1,1135 @@
+﻿import { api, MODE } from "./data.js";
+import { PROVINCES, JOB_TYPES, typeColor, STATUSES, TEAMS, ROLES, COURSES, TRAINING_STATUS, DETAIL_SNIPPETS, LEVELS, XP_EXCLUDE_TYPES } from "./constants.js";
+
+/* ================================================================ helpers */
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const safeUrl = (u) => (/^https?:\/\//i.test(String(u || "").trim()) ? String(u).trim() : "");
+const view = $("#view");
+
+const TH_M = ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."];
+const pad = (n) => String(n).padStart(2, "0");
+const isoOf = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const today = () => isoOf(new Date());
+const parseIso = (iso) => new Date(iso + "T00:00:00");
+function addDays(iso, n) { const d = parseIso(iso); d.setDate(d.getDate() + n); return isoOf(d); }
+function fmtDate(iso) {
+  if (!iso) return "-";
+  const [y, m, d] = iso.slice(0, 10).split("-").map(Number);
+  return `${d} ${TH_M[m - 1]} ${String(y + 543).slice(2)}`;
+}
+function fmtDateTime(v) { if (!v) return "-"; return `${fmtDate(v)} ${v.length > 10 ? v.slice(11, 16) + " น." : ""}`; }
+// เวลาที่บันทึกจากเครื่อง (ISO แบบ UTC) → แสดงเป็นเวลาท้องถิ่น
+function fmtStamp(iso) { if (!iso) return "-"; const d = new Date(iso); return isNaN(d) ? "-" : `${fmtDate(isoOf(d))} ${pad(d.getHours())}:${pad(d.getMinutes())} น.`; }
+const fmtRange =(s, e) => (!e || s === e ? fmtDate(s) : `${fmtDate(s)} – ${fmtDate(e)}`);
+const daysBetween = (s, e) => Math.round((parseIso(e || s) - parseIso(s)) / 864e5) + 1;
+const money = (n) => (n || n === 0 ? Number(n).toLocaleString("th-TH") + " บาท" : "-");
+const opt = (v, label, sel) => `<option value="${esc(v)}" ${String(v) === String(sel ?? "") ? "selected" : ""}>${esc(label)}</option>`;
+const numOrNull = (v) => (v === "" || v == null ? null : Number(v));
+
+function toast(msg, type = "") {
+  const t = $("#toast");
+  t.textContent = msg; t.className = "toast " + type; t.hidden = false;
+  clearTimeout(toast._t); toast._t = setTimeout(() => (t.hidden = true), 2800);
+}
+let pickCal = null; // ปฏิทินในหน้าต่างเลือกวันที่
+function openModal(html) {
+  $("#modalCard").className = "modal-card";
+  $("#modalCard").innerHTML = html; $("#modal").hidden = false;
+  return $("#modalCard");
+}
+function closeModal() {
+  if (pickCal) { pickCal.destroy(); pickCal = null; }
+  $("#modal").hidden = true; $("#modalCard").innerHTML = "";
+}
+$("#modal").addEventListener("click", (e) => { if (e.target.id === "modal") closeModal(); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("#modal").hidden) closeModal(); });
+function confirmBox(msg, okLabel = "ยืนยัน") {
+  return new Promise((res) => {
+    const c = openModal(`<h2>ยืนยัน</h2><p>${esc(msg)}</p>
+      <div class="form-actions"><button class="btn ghost" data-x>ยกเลิก</button><button class="btn primary" data-ok>${esc(okLabel)}</button></div>`);
+    $("[data-x]", c).onclick = () => { closeModal(); res(false); };
+    $("[data-ok]", c).onclick = () => { closeModal(); res(true); };
+  });
+}
+async function busy(btn, fn) {
+  btn.disabled = true;
+  try { return await fn(); }
+  catch (e) { console.error(e); toast("บันทึกไม่สำเร็จ: " + (e.code || e.message), "error"); }
+  finally { btn.disabled = false; }
+}
+
+/* ================================================================ state & permissions */
+const state = { user: null, jobs: [], employees: [], announcements: [] };
+let calendar = null, map = null, calDate = null;
+
+const role = () => state.user?.role;
+const can = {
+  edit: () => ["admin", "planner"].includes(role()),
+  admin: () => role() === "admin",
+  report: (j) => can.edit() || (!!state.user?.employeeId && (j.employeeIds || []).includes(state.user.employeeId)),
+};
+const findJob = (id) => state.jobs.find((j) => j.id === id);
+const findEmp = (id) => state.employees.find((e) => e.id === id);
+const empName = (id) => findEmp(id)?.name || "(ไม่พบชื่อ)";
+const activeEmps = () => state.employees.filter((e) => e.active !== false);
+
+async function loadAll() {
+  const [jobs, employees, announcements] = await Promise.all([api.list("jobs"), api.list("employees"), api.list("announcements")]);
+  Object.assign(state, { jobs, employees, announcements });
+  state.employees.sort((a, b) => TEAMS.indexOf(a.team) - TEAMS.indexOf(b.team) || (a.empCode || "").localeCompare(b.empCode || ""));
+}
+async function saveJob(id, data) {
+  if (id) { await api.update("jobs", id, data); Object.assign(findJob(id), data); return id; }
+  const item = await api.add("jobs", data); state.jobs.push(item); return item.id;
+}
+
+/* ================================================================ auth / boot */
+const AUTH_ERR = {
+  "auth/invalid-credential": "อีเมลหรือรหัสผ่านไม่ถูกต้อง",
+  "auth/invalid-login-credentials": "อีเมลหรือรหัสผ่านไม่ถูกต้อง",
+  "auth/wrong-password": "อีเมลหรือรหัสผ่านไม่ถูกต้อง",
+  "auth/user-not-found": "อีเมลหรือรหัสผ่านไม่ถูกต้อง",
+  "auth/invalid-email": "รูปแบบอีเมลไม่ถูกต้อง",
+  "auth/too-many-requests": "ลองผิดหลายครั้งเกินไป กรุณารอสักครู่",
+  "auth/network-request-failed": "เชื่อมต่ออินเทอร์เน็ตไม่ได้",
+  "auth/user-disabled": "บัญชีนี้ถูกระงับ",
+};
+function showLoginError(msg) { const p = $("#loginError"); p.textContent = msg || ""; p.hidden = !msg; }
+
+$("#loginForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = e.target, btn = $("button[type=submit]", f);
+  const email = f.email.value.trim(), pw = f.password.value;
+  if (!email || !pw) return showLoginError("กรุณากรอกอีเมลและรหัสผ่าน");
+  showLoginError(""); btn.disabled = true; btn.textContent = "กำลังเข้าสู่ระบบ…";
+  try { await api.login(email, pw); f.password.value = ""; }
+  catch (ex) { showLoginError(AUTH_ERR[ex.code] || "เข้าสู่ระบบไม่สำเร็จ (" + (ex.code || ex.message) + ")"); }
+  finally { btn.disabled = false; btn.textContent = "เข้าสู่ระบบ"; }
+});
+$("#forgotBtn").addEventListener("click", async () => {
+  const email = $("#loginForm").email.value.trim();
+  if (!email) return showLoginError("กรอกอีเมลก่อน แล้วกด “ลืมรหัสผ่าน?” อีกครั้ง");
+  try { await api.resetPassword(email); showLoginError(""); toast("ส่งลิงก์ตั้งรหัสผ่านใหม่ไปที่อีเมลแล้ว (ถ้ามีบัญชีนี้)"); }
+  catch (ex) { showLoginError(AUTH_ERR[ex.code] || "ส่งอีเมลไม่สำเร็จ"); }
+});
+$("#logoutBtn").addEventListener("click", () => api.logout());
+
+if (MODE === "demo") {
+  $("#modeBadge").hidden = false;
+  const hint = $("#demoHint");
+  hint.hidden = false;
+  hint.innerHTML = `<b>โหมดทดลอง</b> (ยังไม่เชื่อม Firebase — ข้อมูลเก็บในเบราว์เซอร์นี้)<br>
+    รหัสผ่านทุกบัญชี <code>demo1234</code><br>
+    ${api.demoUsers.map((u) => `<button type="button" class="btn sm" data-demo="${u.email}">${esc(ROLES[u.role])}</button>`).join(" ")}`;
+  $$("[data-demo]", hint).forEach((b) => (b.onclick = () => {
+    const f = $("#loginForm"); f.email.value = b.dataset.demo; f.password.value = "demo1234"; f.requestSubmit();
+  }));
+}
+
+api.onAuthChange(async (user, err) => {
+  $("#boot").hidden = true;
+  cleanup();
+  if (!user) {
+    state.user = null;
+    $("#app").hidden = true; $("#login").hidden = false;
+    if (err) showLoginError(err);
+    return;
+  }
+  state.user = user;
+  $("#login").hidden = true; $("#app").hidden = false;
+  $("#userName").textContent = `${user.name} · ${ROLES[user.role] || user.role}`;
+  $$("[data-editor]").forEach((a) => (a.hidden = !can.edit()));
+  view.innerHTML = `<div class="empty">กำลังโหลดข้อมูล…</div>`;
+  try { await loadAll(); }
+  catch (e) {
+    console.error(e);
+    view.innerHTML = `<div class="panel empty">โหลดข้อมูลไม่สำเร็จ (${esc(e.code || e.message)})<br>ตรวจสอบ Firestore Rules และสิทธิ์ของบัญชี</div>`;
+    return;
+  }
+  route();
+});
+
+/* ================================================================ router */
+const routes = [
+  [/^#\/jobs$/, viewJobs, "jobs"],
+  [/^#\/calendar$/, viewCalendar, "calendar"],
+  [/^#\/job\/new$/, () => viewJobForm(null), "new"],
+  [/^#\/job\/([^/]+)$/, viewJobDetail, "jobs"],
+  [/^#\/job\/([^/]+)\/edit$/, viewJobForm, "jobs"],
+  [/^#\/job\/([^/]+)\/report$/, viewReport, "jobs"],
+  [/^#\/announcements$/, viewAnnouncements, "announcements"],
+  [/^#\/employees$/, viewEmployees, "employees"],
+  [/^#\/employee\/new$/, () => viewEmployeeForm(null), "employees"],
+  [/^#\/employee\/([^/]+)$/, viewEmployeeDetail, "employees"],
+  [/^#\/employee\/([^/]+)\/edit$/, viewEmployeeForm, "employees"],
+  [/^#\/trainings$/, viewTrainings, "trainings"],
+];
+function cleanup() {
+  if (calendar) { calDate = calendar.getDate(); calendar.destroy(); calendar = null; }
+  if (map) { map.remove(); map = null; }
+  closeModal();
+}
+function route() {
+  if (!state.user) return;
+  cleanup();
+  const h = location.hash || "#/jobs";
+  for (const [re, fn, nav] of routes) {
+    const m = h.match(re);
+    if (m) {
+      $$("#nav a").forEach((a) => a.classList.toggle("active", a.dataset.nav === nav));
+      // ปุ่ม + ลอย (มือถือ) ในหน้ารายการงาน/ปฏิทิน/รายละเอียดงาน
+      $("#fab").hidden = !(can.edit() && (/^#\/(jobs|calendar)$/.test(h) || /^#\/job\/[^/]+$/.test(h)) && h !== "#/job/new");
+      fn(...m.slice(1).map(decodeURIComponent));
+      window.scrollTo(0, 0);
+      return;
+    }
+  }
+  location.hash = "#/jobs";
+}
+window.addEventListener("hashchange", route);
+const notFound = () => (view.innerHTML = `<div class="panel empty">ไม่พบข้อมูล <br><a href="#/jobs">กลับหน้าหลัก</a></div>`);
+const denied = () => (view.innerHTML = `<div class="panel empty">บัญชีของคุณไม่มีสิทธิ์ใช้หน้านี้</div>`);
+
+/* ================================================================ shared bits */
+// งานที่ยังไม่มีเลขที่เอกสาร (ไม่นับวันหยุด งานที่ยกเลิก/เลื่อน)
+const waitingDocNo = (j) => !(j.docNo || "").trim() && j.jobType !== "วันหยุด" && !["cancelled", "postponed"].includes(j.status);
+const docBadge = (j) => (waitingDocNo(j) ? `<span class="status docwait">รอหมายเลข</span>` : "");
+const statusBadge = (s) => { const st = STATUSES[s || "planned"]; return st ? `<span class="status" style="--c:${st.color}">${st.label}</span>` : ""; };
+const typeChip = (t) => (t ? `<span class="chip" style="--c:${typeColor(t)}">${esc(t)}</span>` : "");
+function showMap(el, lat, lng, label) {
+  if (!window.L || lat == null || lng == null) return;
+  map = L.map(el, { scrollWheelZoom: false }).setView([lat, lng], 14);
+  L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "© OpenStreetMap" }).addTo(map);
+  L.marker([lat, lng]).addTo(map).bindPopup(esc(label));
+}
+const shortDay = (iso) => { const [, m, d] = iso.split("-").map(Number); return `${d} ${TH_M[m - 1]}`; };
+const shortRange = (s, e) => (!e || s === e ? shortDay(s) : s.slice(0, 7) === e.slice(0, 7) ? `${+s.slice(8, 10)}–${shortDay(e)}` : `${shortDay(s)} – ${shortDay(e)}`);
+// เทียบงานใหม่ (a) กับงานเดิม (b): null = ไม่ชนกัน, "chain" = ต่อเนื่อง, "conflict" = ซ้อนกัน
+function clashKind(a, b) {
+  const as = a.startDate, ae = a.endDate || as, bs = b.startDate, be = b.endDate || bs;
+  const lo = as > bs ? as : bs, hi = ae < be ? ae : be;
+  if (lo > hi) return null;
+  if (lo !== hi) return "conflict";
+  const edge = (d, s, e) => d === s || d === e;
+  return edge(lo, as, ae) && edge(lo, bs, be) ? "chain" : "conflict";
+}
+const overlaps =(a, b) => a.startDate <= (b.endDate || b.startDate) && b.startDate <= (a.endDate || a.startDate);
+
+/* ================================================================ 1) ข้อมูลรวม */
+const jf = { q: "", type: "", status: "", month: "", mine: false, page: 1 };
+function viewJobs() {
+  view.innerHTML = `
+    <div class="page-head"><h1>ข้อมูลรวม</h1>${can.edit() ? `<a class="btn primary" href="#/job/new">+ เพิ่มงาน</a>` : ""}</div>
+    <div class="filters">
+      <input id="fq" type="search" placeholder="ค้นหา ชื่องาน / รายละเอียด / เลขที่เอกสาร / ชื่อพนักงาน" value="${esc(jf.q)}">
+      <select id="ftype"><option value="">ทุกประเภทงาน</option>${JOB_TYPES.map((t) => opt(t.name, t.name, jf.type)).join("")}</select>
+      <select id="fstatus"><option value="">ทุกสถานะ</option>${Object.entries(STATUSES).map(([k, s]) => opt(k, s.label, jf.status)).join("")}</select>
+      <input id="fmonth" type="month" value="${esc(jf.month)}" title="กรองตามเดือน">
+      ${state.user.employeeId ? `<label class="chk"><input type="checkbox" id="fmine" ${jf.mine ? "checked" : ""}> งานของฉัน</label>` : "<span></span>"}
+    </div>
+    <div id="jobList"></div>`;
+  const upd = (k, v) => { jf[k] = v; jf.page = 1; renderJobList(); };
+  $("#fq").addEventListener("input", (e) => upd("q", e.target.value));
+  $("#ftype").addEventListener("change", (e) => upd("type", e.target.value));
+  $("#fstatus").addEventListener("change", (e) => upd("status", e.target.value));
+  $("#fmonth").addEventListener("change", (e) => upd("month", e.target.value));
+  $("#fmine")?.addEventListener("change", (e) => upd("mine", e.target.checked));
+  renderJobList();
+}
+function filteredJobs() {
+  const q = jf.q.trim().toLowerCase();
+  return state.jobs
+    .filter((j) => {
+      if (jf.type && j.jobType !== jf.type) return false;
+      if (jf.status && (j.status || "planned") !== jf.status) return false;
+      if (jf.mine && !(j.employeeIds || []).includes(state.user.employeeId)) return false;
+      if (jf.month) {
+        const ms = jf.month + "-01", me = addDays(jf.month + "-01", 31).slice(0, 7) + "-01";
+        if (!(j.startDate < me && (j.endDate || j.startDate) >= ms)) return false;
+      }
+      if (q) {
+        const hay = [j.title, j.detail, j.docNo, j.province, ...(j.employeeIds || []).map(empName)].join(" ").toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    })
+    .sort((a, b) => b.startDate.localeCompare(a.startDate) || a.title.localeCompare(b.title));
+}
+function jobCard(j) {
+  const n = (j.employeeIds || []).length;
+  return `<a class="job-card ${esc(j.status)}" href="#/job/${esc(j.id)}" style="--c:${typeColor(j.jobType)}">
+    <div class="jc-date">${fmtRange(j.startDate, j.endDate)}${j.departTime ? ` · นัด ${esc(j.departTime)} น.` : ""}</div>
+    <div class="jc-title"><span>${esc(j.title)}</span>${j.status && j.status !== "planned" ? statusBadge(j.status) : ""}${docBadge(j)}</div>
+    ${j.detail ? `<div class="jc-detail">${esc(j.detail)}</div>` : ""}
+    <div class="jc-meta">${typeChip(j.jobType)}${j.province ? `<span>${esc(j.province)}</span>` : ""}${n ? `<span>${n} คน</span>` : ""}${j.reportedAt ? `<span>มี Report แล้ว</span>` : ""}</div>
+  </a>`;
+}
+function renderJobList() {
+  const list = filteredJobs(), per = 20, pages = Math.max(1, Math.ceil(list.length / per));
+  jf.page = Math.min(jf.page, pages);
+  const slice = list.slice((jf.page - 1) * per, jf.page * per);
+  $("#jobList").innerHTML = list.length
+    ? `<p class="muted small">พบ ${list.length} งาน</p><div class="cards">${slice.map(jobCard).join("")}</div>
+       ${pages > 1 ? `<div class="pager">${Array.from({ length: pages }, (_, i) => `<button class="btn sm ${i + 1 === jf.page ? "current" : ""}" data-p="${i + 1}">${i + 1}</button>`).join("")}</div>` : ""}`
+    : `<div class="panel empty">ไม่พบงานตามเงื่อนไข</div>`;
+  $$("[data-p]").forEach((b) => (b.onclick = () => { jf.page = +b.dataset.p; renderJobList(); window.scrollTo(0, 0); }));
+}
+
+/* ================================================================ 2) แผนงาน (ปฏิทิน) */
+function viewCalendar() {
+  view.innerHTML = `
+    <div class="page-head"><h1>รายละเอียดการทำงาน</h1>${can.edit() ? `<a class="btn primary" href="#/job/new">+ เพิ่มงาน</a>` : ""}</div>
+    <div class="legend">${JOB_TYPES.map((t) => `<span><i style="background:${t.color}"></i>${esc(t.name)}</span>`).join("")}</div>
+    <div class="panel"><div id="cal"></div></div>`;
+  if (!window.FullCalendar) { $("#cal").innerHTML = `<div class="empty">โหลดปฏิทินไม่ได้ (ตรวจสอบอินเทอร์เน็ต)</div>`; return; }
+  const mobile = innerWidth < 700;
+  calendar = new FullCalendar.Calendar($("#cal"), {
+    initialView: mobile ? "listMonth" : "dayGridMonth",
+    initialDate: calDate || undefined,
+    locale: "th",
+    firstDay: 0,
+    height: "auto",
+    dayMaxEvents: 5,
+    headerToolbar: { left: "prev,next today", center: "title", right: "dayGridMonth,listMonth" },
+    buttonText: { today: "วันนี้", month: "เดือน", list: "รายการ" },
+    events: state.jobs.map((j) => {
+      const c = typeColor(j.jobType);
+      const prefix = j.status === "cancelled" ? "[ยกเลิก] " : j.status === "postponed" ? "[เลื่อน] " : "";
+      return {
+        id: j.id, title: prefix + j.title, start: j.startDate, end: addDays(j.endDate || j.startDate, 1), allDay: true,
+        backgroundColor: c, borderColor: c, classNames: ["ev-" + (j.status || "planned")],
+      };
+    }),
+    eventClick: (info) => { info.jsEvent.preventDefault(); location.hash = "#/job/" + info.event.id; },
+  });
+  calendar.render();
+}
+
+/* ================================================================ งาน: รายละเอียด */
+function viewJobDetail(id) {
+  const j = findJob(id);
+  if (!j) return notFound();
+  const emps = (j.employeeIds || []).map((eid) => `<a class="person" href="#/employee/${esc(eid)}">${esc(empName(eid))}</a>`).join("");
+  const hasGps = j.gpsLat != null && j.gpsLng != null;
+  view.innerHTML = `
+    <a class="back" href="#/jobs">← กลับ</a>
+    <div class="page-head">
+      <div><h1>${esc(j.title)}</h1><div class="sub">${statusBadge(j.status)}${docBadge(j)}${typeChip(j.jobType)}</div></div>
+      <div class="actions">
+        <button class="btn" id="copyJob" title="คัดลอกรายละเอียดงาน เพื่อวางใน LINE">คัดลอกไปวางใน LINE</button>
+        ${can.report(j) ? `<a class="btn primary" href="#/job/${esc(id)}/report">บันทึก Report</a>` : ""}
+        ${can.edit() ? `<a class="btn" href="#/job/${esc(id)}/edit">แก้ไข</a><button class="btn" id="dupJob" title="สร้างงานใหม่จากงานนี้">ทำซ้ำ</button><button class="btn danger" id="delJob">ลบ</button>` : ""}
+      </div>
+    </div>
+    <section class="panel">
+      <h2>แผนงาน</h2>
+      <dl class="grid-dl">
+        <div><dt>วันที่ไปทำงาน</dt><dd>${fmtDate(j.startDate)}</dd></div>
+        <div><dt>วันที่กลับ</dt><dd>${fmtDate(j.endDate)} <span class="muted small">(${daysBetween(j.startDate, j.endDate)} วัน)</span></dd></div>
+        <div><dt>เวลานัดออกเดินทาง</dt><dd>${j.departTime ? esc(j.departTime) + " น." : "-"}</dd></div>
+        <div><dt>จังหวัด</dt><dd>${esc(j.province) || "-"}</dd></div>
+        <div><dt>เลขที่เอกสาร</dt><dd>${esc(j.docNo) || "-"}</dd></div>
+        <div><dt>จำนวนพนักงาน</dt><dd>${j.headcount ?? (j.employeeIds || []).length} คน</dd></div>
+      </dl>
+      ${j.statusReason ? `<div class="alert ${j.status === "cancelled" ? "bad" : ""}"><b>เหตุผล${STATUSES[j.status]?.label || ""}:</b> ${esc(j.statusReason)}</div>` : ""}
+      <h3>รายละเอียดงาน</h3><p class="pre">${esc(j.detail) || "-"}</p>
+      <h3>รายชื่อพนักงาน</h3><div class="people">${emps || '<span class="muted">ยังไม่ได้เลือกพนักงาน</span>'}</div>
+    </section>
+    <section class="panel">
+      <h2>Report หลังจบงาน</h2>
+      ${j.reportedAt ? `
+        <dl class="grid-dl">
+          <div><dt>สรุปจำนวนวันที่ทำงาน</dt><dd>${j.actualDays ?? "-"} วัน</dd></div>
+          <div><dt>สรุปจำนวนคน</dt><dd>${j.actualHeadcount ?? "-"} คน</dd></div>
+          <div><dt>เวลาเริ่มงาน</dt><dd>${fmtDateTime(j.workStart)}</dd></div>
+          <div><dt>เวลาจบงาน</dt><dd>${fmtDateTime(j.workEnd)}</dd></div>
+          ${can.edit() ? `<div><dt>ต้นทุนงานที่ประเมินไว้</dt><dd>${money(j.estCost)}</dd></div>` : ""}
+          <div><dt>บันทึกโดย</dt><dd>${esc(j.reportedBy) || "-"}<br><span class="muted small">${fmtStamp(j.reportedAt)}</span></dd></div>
+        </dl>
+        <h3>ปัญหาที่พบ / บันทึกช่วยจำ</h3><p class="pre">${esc(j.issues) || "-"}</p>`
+        : `<p class="muted">ยังไม่ได้บันทึก Report</p>`}
+      ${hasGps ? `<h3>พิกัด GPS <a class="small" target="_blank" rel="noopener" href="https://www.google.com/maps?q=${j.gpsLat},${j.gpsLng}">เปิดใน Google Maps ↗</a></h3><div id="map" class="map"></div>` : ""}
+    </section>`;
+  if (hasGps) showMap($("#map"), j.gpsLat, j.gpsLng, j.title);
+  $("#delJob")?.addEventListener("click", async (e) => {
+    if (!(await confirmBox(`ลบงาน “${j.title}” (${fmtRange(j.startDate, j.endDate)})? ลบแล้วกู้คืนไม่ได้`, "ลบงาน"))) return;
+    await busy(e.target, async () => {
+      await api.remove("jobs", id);
+      state.jobs = state.jobs.filter((x) => x.id !== id);
+      toast("ลบงานแล้ว"); location.hash = "#/jobs";
+    });
+  });
+  $("#dupJob")?.addEventListener("click", () => { dupSource = j; location.hash = "#/job/new"; });
+  $("#copyJob").addEventListener("click", async () => {
+    const text = jobLineText(j);
+    let ok = false;
+    try { await navigator.clipboard.writeText(text); ok = true; } catch { /* ใช้วิธีสำรองด้านล่าง */ }
+    if (!ok) {   // เบราว์เซอร์ที่ไม่อนุญาต clipboard API (เช่น ไม่ใช่ https)
+      const ta = document.createElement("textarea");
+      ta.value = text; ta.style.cssText = "position:fixed;opacity:0;top:0;left:0";
+      document.body.appendChild(ta); ta.focus(); ta.select();
+      try { ok = document.execCommand("copy"); } catch { ok = false; }
+      ta.remove();
+    }
+    if (ok) toast("คัดลอกแล้ว เปิด LINE แล้วกดวางได้เลย");
+    else { const c = openModal(`<h2>คัดลอกข้อความ</h2><textarea rows="10" readonly style="width:100%">${esc(text)}</textarea><div class="form-actions" style="margin-top:.8rem"><button type="button" class="btn primary" data-x>ปิด</button></div>`); $("textarea", c).select(); $("[data-x]", c).onclick = closeModal; }
+  });
+}
+// ข้อความสรุปงานสำหรับวางใน LINE (รูปแบบประกาศงานของทีม)
+function jobLineText(j) {
+  const dmy = (iso) => { const [y, m, d] = iso.split("-"); return `${d}/${m}/${y}`; };
+  const names = (j.employeeIds || []).map((eid) => empName(eid)).filter(Boolean);
+  const detail = (j.detail || "").trim().split("\n").map((l) => "   " + l.trim()).join("\n");
+  const sep = "_________________________________";
+  return [
+    "📣ประกาศงาน",
+    `🔸วันที่ไป : ${dmy(j.startDate)}`,
+    `🔹วันที่เสร็จ : ${dmy(j.endDate || j.startDate)}`,
+    `🕒เวลานัดหมาย : ${j.departTime || ""}`,
+    sep,
+    `🏭มีงานที่ : ${j.title}`,
+    `📄หมายเลขงาน : ${(j.docNo || "").trim()}`,
+    "📄รายระเอียดงาน",
+    detail,
+    sep,
+    `👷จำนวนพนักงาน : ${names.length || j.headcount || 0}`,
+    "รายชื่อผู้ที่ไปปฏิบัติงาน ",
+    ...names,
+    "",
+    "🙏แจ้งให้ทราบโดยทั่วกัน",
+  ].join("\n");
+}
+/* ================================================================ 3) กรอกแผนงาน (สร้าง/แก้ไข) — ออกแบบให้ใช้บนมือถือ */
+let dupSource = null;
+const DRAFT_KEY = "mtvschem_job_draft";
+const shortName = (n) => String(n || "").replace(/^(นางสาว|นาย|นาง)\s*/, "");
+const TH_DOW = ["อา.", "จ.", "อ.", "พ.", "พฤ.", "ศ.", "ส."];
+const dowDate = (iso) => `${TH_DOW[parseIso(iso).getDay()]} ${fmtDate(iso)}`;
+
+// ลูกค้า/ชื่องานที่เคยใช้ เรียงจากล่าสุด (ไม่รวมวันหยุด)
+function recentJobsByTitle(excludeId) {
+  const seen = new Map();
+  [...state.jobs]
+    .filter((j) => j.id !== excludeId && j.jobType !== "วันหยุด")
+    .sort((a, b) => b.startDate.localeCompare(a.startDate))
+    .forEach((j) => { if (!seen.has(j.title)) seen.set(j.title, j); });
+  return [...seen.values()];
+}
+
+// หน้าต่างเลือกวันที่ไป–กลับ: แสดงปฏิทินแผนงานปัจจุบัน แล้วแตะวันที่ไป → แตะวันที่กลับ
+function openDatePicker({ start, end, from, excludeId, onPick }) {
+  if (!window.FullCalendar) return toast("โหลดปฏิทินไม่ได้ (ตรวจสอบอินเทอร์เน็ต)", "error");
+  let sel = { s: start || "", e: end || start || "" };
+  let step = from === "end" && start ? "end" : "start";
+  let focus = start || today();
+  const c = openModal(`<h2>เลือกวันที่ไป – กลับ</h2>
+    <div id="pickSum" class="summary"></div>
+    <div id="pickCal" class="pick-cal"></div>
+    <div id="pickDay" class="pick-day"></div>
+    <div class="form-actions" style="margin-top:.9rem"><button type="button" class="btn ghost" data-x>ยกเลิก</button><button type="button" class="btn primary" id="pickOk">ตกลง</button></div>`);
+  $("#modalCard").classList.add("cal-modal");
+
+  const others = () => state.jobs.filter((j) => j.id !== excludeId);
+  function renderSum() {
+    const el = $("#pickSum", c);
+    if (!sel.s) el.textContent = "แตะวันที่ไปทำงานบนปฏิทิน";
+    else if (step === "end") el.textContent = `ไป ${dowDate(sel.s)} · แตะวันที่กลับ (ถ้าไป-กลับวันเดียว กด ตกลง ได้เลย)`;
+    else {
+      const n = daysBetween(sel.s, sel.e);
+      el.textContent = n > 1 ? `${dowDate(sel.s)} → ${dowDate(sel.e)} · ${n} วัน (ค้าง ${n - 1} คืน)` : `${dowDate(sel.s)} · ไป-กลับวันเดียว`;
+    }
+  }
+  function renderDay() {
+    const jobs = others().filter((j) => j.startDate <= focus && (j.endDate || j.startDate) >= focus);
+    $("#pickDay", c).innerHTML = `<div class="jf-label">งานที่มีในวันที่ ${dowDate(focus)}</div>` + (jobs.length
+      ? jobs.map((j) => `<div class="pick-job"><span class="dot" style="background:${typeColor(j.jobType)}"></span>
+          <span><b>${esc(j.title)}</b> ${j.status && j.status !== "planned" ? statusBadge(j.status) : ""}<br>
+          <span class="muted small">${esc(j.jobType || "")} · ${(j.employeeIds || []).length} คน · ${fmtRange(j.startDate, j.endDate)}</span></span></div>`).join("")
+      : `<div class="muted small">ยังไม่มีงานในวันนี้</div>`);
+  }
+  function pick(d) {
+    focus = d;
+    if (step === "start") { sel = { s: d, e: d }; step = "end"; }
+    else if (d < sel.s) sel = { s: d, e: d };
+    else { sel.e = d; step = "start"; }
+    pickCal.refetchEvents(); renderSum(); renderDay();
+  }
+
+  pickCal = new FullCalendar.Calendar($("#pickCal", c), {
+    initialView: "dayGridMonth", initialDate: focus, locale: "th", height: "auto", firstDay: 0, fixedWeekCount: false,
+    headerToolbar: { left: "prev,next", center: "title", right: "" },
+    dayMaxEvents: 2,
+    events: (info, ok) => ok([
+      ...others().map((j) => ({
+        title: (j.status === "cancelled" ? "[ยกเลิก] " : j.status === "postponed" ? "[เลื่อน] " : "") + j.title,
+        start: j.startDate, end: addDays(j.endDate || j.startDate, 1), allDay: true,
+        backgroundColor: typeColor(j.jobType), borderColor: typeColor(j.jobType),
+        classNames: ["ev-" + (j.status || "planned")],
+      })),
+      ...(sel.s ? [{ start: sel.s, end: addDays(sel.e || sel.s, 1), allDay: true, display: "background", backgroundColor: "#1f3a5f", classNames: ["pick-sel"] }] : []),
+    ]),
+    dateClick: (info) => pick(info.dateStr),
+    moreLinkClick: (info) => { pick(isoOf(info.date)); },
+  });
+  pickCal.render();
+  renderSum(); renderDay();
+
+  $("[data-x]", c).onclick = closeModal;
+  $("#pickOk", c).onclick = () => {
+    if (!sel.s) return toast("เลือกวันที่ไปทำงานก่อน", "error");
+    const s = sel.s, e = sel.e || sel.s;
+    closeModal(); onPick(s, e);
+  };
+}
+
+function viewJobForm(id) {
+  if (!can.edit()) return denied();
+  const j = id ? findJob(id) : null;
+  if (id && !j) return notFound();
+  const fromDup = !id && dupSource;
+  const src = j || (dupSource ? { ...dupSource, startDate: "", endDate: "", status: "planned", statusReason: "" } : {});
+  dupSource = null;
+  const recent = recentJobsByTitle(id);
+  const backHref = id ? "#/job/" + esc(id) : "#/jobs";
+
+  const sec = (n, title, body, idAttr = "") =>
+    `<section class="panel jf-sec" ${idAttr}><div class="jf-h"><span class="jf-n">${n}</span>${title}</div>${body}</section>`;
+
+  view.innerHTML = `
+    <a class="back" href="${backHref}">← กลับ</a>
+    <div class="page-head"><h1>${id ? "แก้ไขแผนงาน" : "กรอกแผนงาน"}</h1></div>
+    <div id="draftBar" class="alert draft-bar" hidden>
+      <span>มีแผนงานที่กรอกค้างไว้</span>
+      <span class="actions"><button type="button" class="btn sm primary" id="useDraft">กรอกต่อ</button><button type="button" class="btn sm" id="dropDraft">ทิ้ง</button></span>
+    </div>
+    <form id="jobForm" class="jf" novalidate>
+      ${sec(1, "ลูกค้า / ชื่องาน *", `
+        <input name="title" class="big" list="titleList" autocomplete="off" placeholder="พิมพ์ชื่อลูกค้า / ชื่องาน">
+        <datalist id="titleList">${recent.map((r) => `<option value="${esc(r.title)}">`).join("")}</datalist>
+        <div id="prevInfo" class="prev" hidden></div>
+        <div class="jf-label">จังหวัด</div>
+        <button type="button" class="datebtn" id="provBtn"><span id="provBtnLabel" class="placeholder">แตะเพื่อเลือกจังหวัด</span></button>
+        <select name="province" hidden><option value="">—</option>${PROVINCES.map((p) => opt(p, p)).join("")}</select>`, 'id="sec-title"')}
+
+      ${sec(2, "ประเภทงาน *", `
+        <button type="button" class="datebtn" id="typeBtn"><span id="typeBtnLabel" class="placeholder">แตะเพื่อเลือกประเภทงาน</span></button>
+        <div hidden>${JOB_TYPES.map((t) => `<input type="radio" name="jobType" value="${esc(t.name)}">`).join("")}</div>`, 'id="sec-type"')}
+
+      ${sec(3, "วันและเวลา *", `
+        <div class="jf-label">วันที่ไปทำงาน</div>
+        <button type="button" class="datebtn" data-pick="start"><span data-datelabel="start"></span></button>
+        <input type="hidden" name="startDate">
+        <div class="jf-label">วันที่กลับ</div>
+        <button type="button" class="datebtn" data-pick="end"><span data-datelabel="end"></span></button>
+        <input type="hidden" name="endDate">
+        <div id="dateSummary" class="summary" hidden></div>
+        <div class="jf-label">เวลานัดออกเดินทาง</div>
+        <input type="time" name="departTime">`, 'id="sec-date"')}
+
+      ${sec(4, "พนักงาน", `
+        <button type="button" class="datebtn" id="empBtn"><span id="empBtnLabel" class="placeholder">แตะเพื่อเลือกพนักงาน</span></button>
+        <div id="empSel" class="emp-sel"></div>
+        <div id="busyNote" class="busy-note" hidden></div>`, 'id="sec-emp"')}
+
+      ${sec(5, "รายละเอียดงาน", `
+        <button type="button" class="datebtn" id="snipBtn"><span>เลือกจากรายการงานที่ทำบ่อย</span></button>
+        <textarea name="detail" rows="4" placeholder="พิมพ์รายละเอียดงาน หรือกดปุ่มด้านบนเพื่อเลือกจากรายการ"></textarea>`)}
+
+      <details class="panel jf-more" ${id && (src.docNo || (src.status && src.status !== "planned")) ? "open" : ""}>
+        <summary>ข้อมูลเพิ่มเติม <span class="muted small">(เลขที่เอกสาร · สถานะ · จำนวนคน)</span></summary>
+        <div class="form">
+          <label>เลขที่เอกสาร<input name="docNo"></label>
+          <label>สถานะ<select name="status">${Object.entries(STATUSES).map(([k, s]) => opt(k, s.label)).join("")}</select></label>
+          <label>จำนวนพนักงาน<input type="number" name="headcount" min="0" max="99" inputmode="numeric"><span class="hint">ใส่ให้อัตโนมัติตามจำนวนที่เลือก</span></label>
+          <label id="reasonWrap">เหตุผลที่เลื่อน / ยกเลิก<input name="statusReason"></label>
+        </div>
+      </details>
+
+      <p id="formErr" class="form-error" hidden></p>
+      <div class="savebar">
+        <div class="savebar-sum" id="saveSum"></div>
+        <button class="btn primary big" type="submit">${id ? "บันทึก" : "บันทึกแผนงาน"}</button>
+      </div>
+    </form>`;
+
+  const f = $("#jobForm");
+  let headTouched = !!id && src.headcount != null;
+
+  /* ---------- อ่าน/เติมค่าในฟอร์ม */
+  let selEmps = new Set(src.employeeIds || []);
+  const checkedEmps = () => [...selEmps].filter((eid) => findEmp(eid));
+  function collect() {
+    return {
+      title: f.title.value.trim(), province: f.province.value,
+      jobType: ($("input[name=jobType]:checked", f) || {}).value || "",
+      docNo: f.docNo.value.trim(), status: f.status.value,
+      startDate: f.startDate.value, endDate: f.endDate.value || f.startDate.value,
+      departTime: f.departTime.value, headcount: numOrNull(f.headcount.value), detail: f.detail.value.trim(),
+      statusReason: ["postponed", "cancelled"].includes(f.status.value) ? f.statusReason.value.trim() : "",
+      employeeIds: checkedEmps(),
+    };
+  }
+  function fill(d) {
+    f.title.value = d.title || "";
+    f.province.value = d.province || "";
+    $$("input[name=jobType]", f).forEach((r) => (r.checked = r.value === d.jobType));
+    f.startDate.value = d.startDate || "";
+    f.endDate.value = d.endDate || "";
+    f.departTime.value = d.departTime || "";
+    f.detail.value = d.detail || "";
+    f.docNo.value = d.docNo || "";
+    f.status.value = d.status || "planned";
+    f.statusReason.value = d.statusReason || "";
+    f.headcount.value = d.headcount ?? "";
+    selEmps = new Set(d.employeeIds || []);
+  }
+  fill(src);
+
+  /* ---------- เติมจากงานครั้งก่อนของลูกค้าเดิม */
+  function applyPrevious(title, force) {
+    const p = recent.find((r) => r.title === title);
+    const box = $("#prevInfo");
+    if (!p) { box.hidden = true; return; }
+    if (p.province && (force || !f.province.value)) f.province.value = p.province;
+    if (p.jobType && (force || !$("input[name=jobType]:checked", f))) $$("input[name=jobType]", f).forEach((r) => (r.checked = r.value === p.jobType));
+    if (p.detail && !f.detail.value.trim()) f.detail.value = p.detail;
+    const team = (p.employeeIds || []).filter((eid) => findEmp(eid) && findEmp(eid).active !== false);
+    box.hidden = false;
+    box.innerHTML = `<div>ครั้งก่อน: <b>${dowDate(p.startDate)}</b> · ${esc(p.jobType || "-")}</div>
+      ${team.length ? `<div class="muted small">ทีมเดิม: ${team.map((eid) => esc(shortName(empName(eid)))).join(", ")}</div>
+      <button type="button" class="btn sm" id="useTeam" style="margin-top:.4rem">ใช้ทีมเดิม (${team.length} คน)</button>` : ""}`;
+    $("#useTeam")?.addEventListener("click", () => {
+      selEmps = new Set(team);
+      refresh(); toast(`เลือกทีมเดิม ${team.length} คนแล้ว`);
+    });
+  }
+  f.title.addEventListener("change", () => applyPrevious(f.title.value.trim(), false));
+
+  // กดช่องวันที่ → เปิดปฏิทินแผนงานให้จิ้มเลือกวันไป-กลับ
+  $$("[data-pick]", f).forEach((b) => (b.onclick = () => openDatePicker({
+    start: f.startDate.value, end: f.endDate.value, from: b.dataset.pick, excludeId: id,
+    onPick: (s, e) => { f.startDate.value = s; f.endDate.value = e; refresh(); },
+  })));
+
+  /* ---------- จังหวัด: กดปุ่ม → หน้าต่างย่อยให้เลือก */
+  $("#provBtn").onclick = () => {
+    const cur = f.province.value;
+    const c = openModal(`<h2>เลือกจังหวัด</h2>
+      <input type="search" id="pSearch" placeholder="ค้นหาจังหวัด" autocomplete="off">
+      <div class="type-list" style="margin-top:.5rem">
+        <button type="button" class="type-opt ${cur ? "" : "on"}" data-p="">ไม่ระบุ</button>
+        ${PROVINCES.map((p) => `<button type="button" class="type-opt ${p === cur ? "on" : ""}" data-p="${esc(p)}">${esc(p)}</button>`).join("")}
+      </div>
+      <div class="form-actions" style="margin-top:.9rem"><button type="button" class="btn ghost" data-x>ยกเลิก</button></div>`);
+    $("[data-x]", c).onclick = closeModal;
+    $("#pSearch", c).addEventListener("input", (ev) => {
+      const q = ev.target.value.trim();
+      $$("[data-p]", c).forEach((b) => (b.hidden = !!q && !b.dataset.p.includes(q)));
+    });
+    $$("[data-p]", c).forEach((b) => (b.onclick = () => { f.province.value = b.dataset.p; closeModal(); refresh(); }));
+  };
+
+  /* ---------- ประเภทงาน: กดปุ่ม → หน้าต่างย่อยให้เลือก */
+  $("#typeBtn").onclick = () => {
+    const cur = ($("input[name=jobType]:checked", f) || {}).value;
+    const c = openModal(`<h2>เลือกประเภทงาน</h2>
+      <div class="type-list">${JOB_TYPES.map((t) => `<button type="button" class="type-opt ${t.name === cur ? "on" : ""}" data-t="${esc(t.name)}" style="--c:${t.color}"><span class="dot" style="background:${t.color}"></span>${esc(t.name)}</button>`).join("")}</div>
+      <div class="form-actions" style="margin-top:.9rem"><button type="button" class="btn ghost" data-x>ยกเลิก</button></div>`);
+    $("[data-x]", c).onclick = closeModal;
+    $$("[data-t]", c).forEach((b) => (b.onclick = () => {
+      $$("input[name=jobType]", f).forEach((r) => (r.checked = r.value === b.dataset.t));
+      closeModal(); refresh();
+    }));
+  };
+
+  /* ---------- พนักงาน: กดปุ่ม → หน้าต่างย่อยให้เลือก */
+  // งานของพนักงานที่ชนกับช่วงวันที่เลือก: "ติดงาน" = ซ้อนกัน, "ต่อเนื่อง" = เสร็จงานหนึ่งแล้วไปอีกงานในวันเดียวกัน
+  const clashLabel = (list) => list.map((h) => `${h.x.title} (${shortRange(h.x.startDate, h.x.endDate)})`).join(", ");
+  function empClash(eid, s, e) {
+    const hits = s ? state.jobs
+      .filter((x) => x.id !== id && !["cancelled", "postponed"].includes(x.status) && x.jobType !== "วันหยุด" && (x.employeeIds || []).includes(eid))
+      .map((x) => ({ x, kind: clashKind({ startDate: s, endDate: e }, x) })).filter((h) => h.kind) : [];
+    return { conflicts: hits.filter((h) => h.kind === "conflict"), chains: hits.filter((h) => h.kind === "chain") };
+  }
+  function empNotesHtml(eid, s, e) {
+    const { conflicts, chains } = empClash(eid, s, e);
+    return (conflicts.length ? `<span class="note bad">ติดงาน: ${esc(clashLabel(conflicts))}</span>` : "")
+      + (chains.length ? `<span class="note cont">ต่อเนื่อง: ${esc(clashLabel(chains))}</span>` : "");
+  }
+  function openEmpPicker() {
+    const s = f.startDate.value, e = f.endDate.value || s;
+    const tmp = new Set(checkedEmps());
+    const groups = [...TEAMS, ""].map((t) => [t, activeEmps().filter((x) => (t ? x.team === t : !TEAMS.includes(x.team)))]).filter(([, l]) => l.length);
+    const c = openModal(`<h2>เลือกพนักงาน</h2>
+      <div class="summary" style="margin-bottom:.6rem">${s ? `ช่วงงาน ${esc(fmtRange(s, e))} · ${daysBetween(s, e)} วัน` : "ยังไม่ได้เลือกวันที่ จึงยังเช็คไม่ได้ว่าใครติดงาน"}</div>
+      <input type="search" id="mSearch" placeholder="ค้นหาชื่อพนักงาน" autocomplete="off">
+      <div class="emp-pick">${groups.map(([team, list]) => `<div class="team-block" data-teamblock>
+        <div class="team-row"><span class="team-name">${esc(team || "ไม่ระบุทีม")}</span><button type="button" class="btn-link" data-tg="${esc(team)}"></button></div>
+        ${list.map((x) => `<label class="emp-row" data-name="${esc(x.name.toLowerCase())}" data-t="${esc(team)}">
+          <input type="checkbox" value="${esc(x.id)}" ${tmp.has(x.id) ? "checked" : ""}>
+          <span class="emp-main"><span class="emp-name">${esc(x.name)}</span><span class="emp-notes">${empNotesHtml(x.id, s, e)}</span></span></label>`).join("")}
+      </div>`).join("")}</div>
+      <div class="form-actions" style="margin-top:.9rem"><button type="button" class="btn ghost" data-x>ยกเลิก</button><button type="button" class="btn primary" id="empOk"></button></div>`);
+    const boxesOf = (team) => $$(`.emp-row[data-t="${CSS.escape(team)}"] input`, c);
+    const update = () => {
+      $("#empOk", c).textContent = tmp.size ? `ตกลง (เลือก ${tmp.size} คน)` : "ตกลง";
+      $$("[data-tg]", c).forEach((b) => { const bx = boxesOf(b.dataset.tg); b.textContent = bx.length && bx.every((x) => x.checked) ? "ไม่เลือกทั้งทีม" : "เลือกทั้งทีม"; });
+    };
+    $$(".emp-row input", c).forEach((x) => x.addEventListener("change", () => { x.checked ? tmp.add(x.value) : tmp.delete(x.value); update(); }));
+    $$("[data-tg]", c).forEach((b) => (b.onclick = () => {
+      const bx = boxesOf(b.dataset.tg), all = bx.every((x) => x.checked);
+      bx.forEach((x) => { x.checked = !all; all ? tmp.delete(x.value) : tmp.add(x.value); });
+      update();
+    }));
+    $("#mSearch", c).addEventListener("input", (ev) => {
+      const q = ev.target.value.trim().toLowerCase();
+      $$(".emp-row", c).forEach((r) => (r.hidden = !!q && !r.dataset.name.includes(q)));
+      $$("[data-teamblock]", c).forEach((b) => (b.hidden = !$$(".emp-row", b).some((r) => !r.hidden)));
+    });
+    $("[data-x]", c).onclick = closeModal;
+    $("#empOk", c).onclick = () => { selEmps = tmp; closeModal(); refresh(); };
+    update();
+  }
+  $("#empBtn").onclick = openEmpPicker;
+  $("#empSel").addEventListener("click", (ev) => {
+    const rm = ev.target.closest("[data-rm]");
+    if (rm) { selEmps.delete(rm.dataset.rm); refresh(); }
+  });
+
+  /* ---------- ข้อความลัดในรายละเอียด */
+  $("#snipBtn").onclick = () => {
+    const c = openModal(`<h2>เลือกรายละเอียดงาน</h2>
+      <p class="muted small" style="margin:-.5rem 0 .6rem">เลือกได้หลายรายการ — ช่อง … คือจุดที่ต้องใส่ตัวเลขเอง</p>
+      <div class="snip-list">${DETAIL_SNIPPETS.map((s, i) => `<label class="check"><input type="checkbox" value="${i}"><span>${esc(s.replace(/__/g, "…"))}</span></label>`).join("")}</div>
+      <div class="form-actions" style="margin-top:.9rem"><button type="button" class="btn ghost" data-x>ยกเลิก</button><button type="button" class="btn primary" id="snipOk">เพิ่มลงรายละเอียด</button></div>`);
+    $("[data-x]", c).onclick = closeModal;
+    $("#snipOk", c).onclick = () => {
+      const picked = $$("input:checked", c).map((x) => DETAIL_SNIPPETS[+x.value]);
+      closeModal();
+      if (!picked.length) return;
+      const ta = f.detail, cur = ta.value.replace(/\s+$/, "");
+      const start = cur ? cur.length + 1 : 0;
+      ta.value = (cur ? cur + "\n" : "") + picked.join("\n");
+      const hole = ta.value.indexOf("__", start);
+      ta.focus();
+      if (hole >= 0) ta.setSelectionRange(hole, hole + 2);
+      saveDraft();
+    };
+  };
+
+  /* ---------- อัปเดตหน้าจอทุกครั้งที่เปลี่ยน */
+  f.headcount.addEventListener("input", () => (headTouched = true));
+  function refresh() {
+    const s = f.startDate.value, e = f.endDate.value || s;
+    const n = s ? daysBetween(s, e) : 0;
+    $$("[data-datelabel]", f).forEach((sp) => {
+      const v = sp.dataset.datelabel === "start" ? f.startDate.value : f.endDate.value;
+      sp.textContent = v ? dowDate(v) : "แตะเพื่อเลือกวันที่";
+      sp.classList.toggle("placeholder", !v);
+    });
+    const ds = $("#dateSummary");
+    ds.hidden = !s;
+    if (s) ds.textContent = n > 1 ? `${dowDate(s)} → ${dowDate(e)} · ${n} วัน (ค้าง ${n - 1} คืน)` : `${dowDate(s)} · ไป-กลับวันเดียว`;
+
+    const pl = $("#provBtnLabel");
+    pl.textContent = f.province.value || "แตะเพื่อเลือกจังหวัด";
+    pl.classList.toggle("placeholder", !f.province.value);
+    const jt = ($("input[name=jobType]:checked", f) || {}).value;
+    const tl = $("#typeBtnLabel");
+    tl.textContent = jt || "แตะเพื่อเลือกประเภทงาน";
+    tl.classList.toggle("placeholder", !jt);
+    const emps = checkedEmps();
+    if (!headTouched) f.headcount.value = emps.length || "";
+
+    // พนักงานที่เลือกแล้ว แสดงเป็นรายการใต้ปุ่ม พร้อมงานที่ติด/ต่อเนื่องใต้ชื่อ
+    const busyChosen = [];
+    const lbl = $("#empBtnLabel");
+    lbl.textContent = emps.length ? `เลือกแล้ว ${emps.length} คน — แตะเพื่อแก้ไข` : "แตะเพื่อเลือกพนักงาน";
+    lbl.classList.toggle("placeholder", !emps.length);
+    $("#empSel").innerHTML = emps.map((eid) => {
+      const { conflicts } = empClash(eid, s, e);
+      if (conflicts.length) busyChosen.push(`${shortName(empName(eid))} — ${clashLabel(conflicts)}`);
+      return `<div class="emp-chip ${conflicts.length ? "busy" : ""}"><span class="emp-main"><span class="emp-name">${esc(empName(eid))}</span><span class="emp-notes">${empNotesHtml(eid, s, e)}</span></span>
+        <button type="button" class="x" data-rm="${esc(eid)}" aria-label="เอา ${esc(empName(eid))} ออก">×</button></div>`;
+    }).join("");
+    const bn = $("#busyNote");
+    bn.hidden = !busyChosen.length;
+    bn.textContent = busyChosen.length ? "ติดงานซ้อนช่วงวันเดียวกัน: " + busyChosen.join(" · ") : "";
+
+    $("#reasonWrap").hidden = !["postponed", "cancelled"].includes(f.status.value);
+    const t = f.title.value.trim();
+    $("#saveSum").innerHTML = `<b>${esc(t || "ยังไม่ใส่ชื่องาน")}</b><br>${s ? `${fmtDate(s)} · ${n} วัน` : "ยังไม่เลือกวัน"} · ${emps.length} คน`;
+    $$(".jf-sec.invalid", f).forEach((x) => x.classList.remove("invalid"));
+    saveDraft();
+  }
+  f.addEventListener("input", refresh);
+  f.addEventListener("change", refresh);
+
+  /* ---------- แบบร่าง (เฉพาะงานใหม่) กันข้อมูลหายถ้าปิดแอป/มีสายเข้า */
+  let draftTimer = null;
+  function saveDraft() {
+    if (id) return;
+    clearTimeout(draftTimer);
+    draftTimer = setTimeout(() => {
+      const d = collect();
+      if (d.title || d.employeeIds.length || d.detail || d.startDate) localStorage.setItem(DRAFT_KEY, JSON.stringify({ ...d, headTouched, savedAt: Date.now() }));
+    }, 400);
+  }
+  const clearDraft = () => { clearTimeout(draftTimer); localStorage.removeItem(DRAFT_KEY); };
+  if (!id && !fromDup) {
+    let draft = null;
+    try { draft = JSON.parse(localStorage.getItem(DRAFT_KEY)); } catch { /* ignore */ }
+    if (draft && Date.now() - (draft.savedAt || 0) < 7 * 864e5) {
+      $("#draftBar").hidden = false;
+      $("#draftBar span").textContent = `มีแผนงานที่กรอกค้างไว้: ${draft.title || "(ยังไม่ใส่ชื่อ)"}`;
+      $("#useDraft").onclick = () => { fill(draft); headTouched = !!draft.headTouched; $("#draftBar").hidden = true; refresh(); };
+      $("#dropDraft").onclick = () => { clearDraft(); $("#draftBar").hidden = true; };
+    }
+  }
+  refresh();
+
+  /* ---------- บันทึก */
+  f.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const d = collect();
+    const errP = $("#formErr");
+    const fail = (msg, secId) => {
+      errP.textContent = msg; errP.hidden = false;
+      const s = secId && $("#" + secId);
+      if (s) { s.classList.add("invalid"); s.scrollIntoView({ behavior: "smooth", block: "center" }); }
+      toast(msg, "error");
+    };
+    if (!d.title) return fail("กรุณาใส่ชื่องาน / ลูกค้า", "sec-title");
+    if (!d.jobType) return fail("กรุณาเลือกประเภทงาน", "sec-type");
+    if (!d.startDate) return fail("กรุณาเลือกวันที่ไปทำงาน", "sec-date");
+    if (d.endDate < d.startDate) return fail("วันที่กลับต้องไม่ก่อนวันที่ไป", "sec-date");
+    errP.hidden = true;
+    const now = new Date().toISOString();
+    Object.assign(d, { updatedAt: now, updatedBy: state.user.name });
+    if (!id) Object.assign(d, { createdAt: now, createdBy: state.user.name });
+    await busy($("button[type=submit]", f), async () => {
+      const newId = await saveJob(id, d);
+      if (!id) clearDraft();
+      toast("บันทึกแผนงานแล้ว"); location.hash = "#/job/" + newId;
+    });
+  });
+}
+
+/* ================================================================ บันทึก Report */
+function viewReport(id) {
+  const j = findJob(id);
+  if (!j) return notFound();
+  if (!can.report(j)) return denied();
+  const defStart = j.workStart || (j.startDate ? j.startDate + "T08:00" : "");
+  const defEnd = j.workEnd || (j.endDate ? j.endDate + "T17:00" : "");
+  view.innerHTML = `
+    <a class="back" href="#/job/${esc(id)}">← กลับ</a>
+    <div class="page-head"><div><h1>Report: ${esc(j.title)}</h1><div class="sub muted">${fmtRange(j.startDate, j.endDate)}</div></div></div>
+    <form id="repForm" class="panel form" novalidate>
+      <label>สถานะงาน<select name="status">${Object.entries(STATUSES).map(([k, s]) => opt(k, s.label, j.status === "planned" || !j.status ? "done" : j.status)).join("")}</select></label>
+      <label id="reasonWrap">เหตุผล (เลื่อน/ยกเลิก)<input name="statusReason" value="${esc(j.statusReason)}"></label>
+      <div class="full">
+        <label>พิกัด GPS <span class="hint">— บันทึกเฉพาะตอนอยู่ที่โรงงานลูกค้า</span></label>
+        <div class="gps-row">
+          <label>ละติจูด<input name="gpsLat" inputmode="decimal" value="${esc(j.gpsLat ?? "")}"></label>
+          <label>ลองจิจูด<input name="gpsLng" inputmode="decimal" value="${esc(j.gpsLng ?? "")}"></label>
+          <button type="button" class="btn" id="gpsBtn">ใช้ตำแหน่งปัจจุบัน</button>
+        </div>
+      </div>
+      <label>สรุปจำนวนวันที่ทำงาน<select name="actualDays"><option value="">—</option>${Array.from({ length: 24 }, (_, i) => opt(i + 1, i + 1, j.actualDays ?? daysBetween(j.startDate, j.endDate))).join("")}</select></label>
+      <label>สรุปจำนวนคน<input type="number" name="actualHeadcount" min="0" value="${esc(j.actualHeadcount ?? (j.employeeIds || []).length)}"></label>
+      <label>เวลาเริ่มงาน<input type="datetime-local" name="workStart" value="${esc(defStart)}"></label>
+      <label>เวลาจบงาน<input type="datetime-local" name="workEnd" value="${esc(defEnd)}"></label>
+      <label class="full">ปัญหาที่พบ / บันทึกช่วยจำ<textarea name="issues" rows="4">${esc(j.issues)}</textarea></label>
+      ${can.edit() ? `<label>ต้นทุนงานที่ประเมินไว้ (บาท)<input type="number" name="estCost" min="0" step="0.01" value="${esc(j.estCost ?? "")}"></label>` : ""}
+      <p id="formErr" class="form-error full" hidden></p>
+      <div class="form-actions full"><a class="btn ghost" href="#/job/${esc(id)}">ยกเลิก</a><button class="btn primary" type="submit">บันทึก Report</button></div>
+    </form>`;
+  const f = $("#repForm");
+  const syncReason = () => ($("#reasonWrap").hidden = !["postponed", "cancelled"].includes(f.status.value));
+  f.status.addEventListener("change", syncReason); syncReason();
+  $("#gpsBtn").addEventListener("click", (e) => {
+    if (!navigator.geolocation) return toast("อุปกรณ์นี้ไม่รองรับ GPS", "error");
+    e.target.disabled = true; e.target.textContent = "กำลังหาตำแหน่ง…";
+    navigator.geolocation.getCurrentPosition(
+      (p) => { f.gpsLat.value = p.coords.latitude.toFixed(6); f.gpsLng.value = p.coords.longitude.toFixed(6); toast(`ได้ตำแหน่งแล้ว (คลาดเคลื่อน ~${Math.round(p.coords.accuracy)} ม.)`); done(); },
+      (err) => { toast(err.code === 1 ? "ไม่ได้รับอนุญาตให้ใช้ตำแหน่ง" : "หาตำแหน่งไม่ได้", "error"); done(); },
+      { enableHighAccuracy: true, timeout: 15000 });
+    const done = () => { e.target.disabled = false; e.target.textContent = "ใช้ตำแหน่งปัจจุบัน"; };
+  });
+  f.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const lat = numOrNull(f.gpsLat.value.trim()), lng = numOrNull(f.gpsLng.value.trim());
+    const errP = $("#formErr");
+    if ((lat == null) !== (lng == null) || (lat != null && (isNaN(lat) || isNaN(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180))) {
+      errP.textContent = "พิกัดไม่ถูกต้อง (กรอกทั้งละติจูดและลองจิจูด)"; errP.hidden = false; return;
+    }
+    if (f.workStart.value && f.workEnd.value && f.workEnd.value < f.workStart.value) {
+      errP.textContent = "เวลาจบงานต้องไม่ก่อนเวลาเริ่มงาน"; errP.hidden = false; return;
+    }
+    errP.hidden = true;
+    const d = {
+      status: f.status.value,
+      statusReason: ["postponed", "cancelled"].includes(f.status.value) ? f.statusReason.value.trim() : "",
+      gpsLat: lat, gpsLng: lng,
+      actualDays: numOrNull(f.actualDays.value), actualHeadcount: numOrNull(f.actualHeadcount.value),
+      workStart: f.workStart.value, workEnd: f.workEnd.value, issues: f.issues.value.trim(),
+      reportedAt: new Date().toISOString(), reportedBy: state.user.name,
+    };
+    if (can.edit() && f.estCost) d.estCost = numOrNull(f.estCost.value);
+    await busy($("button[type=submit]", f), async () => { await saveJob(id, d); toast("บันทึก Report แล้ว"); location.hash = "#/job/" + id; });
+  });
+}
+
+/* ================================================================ 4) ประกาศ */
+function viewAnnouncements() {
+  const list = [...state.announcements].sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || (b.createdAt || "").localeCompare(a.createdAt || ""));
+  view.innerHTML = `
+    <div class="page-head"><h1>ประกาศ/บันทึกช่วยจำ</h1>${can.edit() ? `<button class="btn primary" id="addAnn">+ เพิ่ม</button>` : ""}</div>
+    ${list.length ? list.map((a) => {
+      const link = safeUrl(a.link), img = safeUrl(a.imageUrl);
+      return `<article class="panel ann ${a.pinned ? "pinned" : ""}">
+        <h2>${esc(a.title)}${a.pinned ? ' <span class="tag">ปักหมุด</span>' : ""}</h2>
+        ${a.body ? `<p class="pre">${esc(a.body)}</p>` : ""}
+        ${link ? `<p>ลิงก์: <a href="${esc(link)}" target="_blank" rel="noopener noreferrer">${esc(link)}</a></p>` : ""}
+        ${img ? `<img src="${esc(img)}" alt="" loading="lazy">` : ""}
+        <footer><span>ผู้บันทึก: ${esc(a.author) || "-"} · ${fmtStamp(a.createdAt)}</span>
+          <span class="actions"><button class="btn sm" data-copy="${esc(a.id)}">คัดลอก</button>
+          ${can.edit() ? `<button class="btn sm" data-edit="${esc(a.id)}">แก้ไข</button><button class="btn sm danger" data-del="${esc(a.id)}">ลบ</button>` : ""}</span></footer>
+      </article>`;
+    }).join("") : `<div class="panel empty">ยังไม่มีประกาศ</div>`}`;
+  $("#addAnn")?.addEventListener("click", () => annForm(null));
+  $$("[data-edit]").forEach((b) => (b.onclick = () => annForm(state.announcements.find((a) => a.id === b.dataset.edit))));
+  $$("[data-copy]").forEach((b) => (b.onclick = async () => {
+    const a = state.announcements.find((x) => x.id === b.dataset.copy);
+    try { await navigator.clipboard.writeText([a.title, a.body, a.link].filter(Boolean).join("\n")); toast("คัดลอกแล้ว"); }
+    catch { toast("คัดลอกไม่ได้", "error"); }
+  }));
+  $$("[data-del]").forEach((b) => (b.onclick = async () => {
+    const a = state.announcements.find((x) => x.id === b.dataset.del);
+    if (!(await confirmBox(`ลบประกาศ “${a.title}”?`, "ลบ"))) return;
+    await busy(b, async () => { await api.remove("announcements", a.id); state.announcements = state.announcements.filter((x) => x.id !== a.id); toast("ลบแล้ว"); viewAnnouncements(); });
+  }));
+}
+function annForm(a) {
+  const c = openModal(`<h2>${a ? "แก้ไขประกาศ" : "เพิ่มประกาศ"}</h2>
+    <form id="annForm" class="form" novalidate>
+      <label class="full">หัวข้อประกาศ *<input name="title" required value="${esc(a?.title)}"></label>
+      <label class="full">ข้อมูล<textarea name="body" rows="5">${esc(a?.body)}</textarea></label>
+      <label class="full">ลิงก์<input name="link" type="url" placeholder="https://" value="${esc(a?.link)}"></label>
+      <label class="full">ลิงก์รูปภาพ<input name="imageUrl" type="url" placeholder="https://" value="${esc(a?.imageUrl)}"></label>
+      <label class="chk full"><input type="checkbox" name="pinned" ${a?.pinned ? "checked" : ""}> ปักหมุดไว้บนสุด</label>
+      <p id="annErr" class="form-error full" hidden></p>
+      <div class="form-actions full"><button type="button" class="btn ghost" data-x>ยกเลิก</button><button class="btn primary">บันทึก</button></div>
+    </form>`);
+  $("[data-x]", c).onclick = closeModal;
+  const f = $("#annForm", c);
+  f.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const d = { title: f.title.value.trim(), body: f.body.value.trim(), link: f.link.value.trim(), imageUrl: f.imageUrl.value.trim(), pinned: f.pinned.checked };
+    const e = $("#annErr", c);
+    if (!d.title) { e.textContent = "กรุณากรอกหัวข้อ"; e.hidden = false; return; }
+    if ((d.link && !safeUrl(d.link)) || (d.imageUrl && !safeUrl(d.imageUrl))) { e.textContent = "ลิงก์ต้องขึ้นต้นด้วย http:// หรือ https://"; e.hidden = false; return; }
+    await busy($("button.primary", f), async () => {
+      if (a) { await api.update("announcements", a.id, d); Object.assign(a, d); }
+      else { Object.assign(d, { author: state.user.name, createdAt: new Date().toISOString() }); state.announcements.push(await api.add("announcements", d)); }
+      closeModal(); toast("บันทึกแล้ว"); viewAnnouncements();
+    });
+  });
+}
+
+/* ================================================================ 5) พนักงาน */
+let empQ = "", showInactive = false, empRank = false;
+// เลเวล: จำนวนวันที่ออกงานจริง (งานที่จบแล้ว) → เลเวล พร้อมความคืบหน้าไปเลเวลถัดไป
+function empLevel(eid) {
+  const yesterday = addDays(today(), -1);   // นับเฉพาะวันที่ผ่านมาแล้วจริง (ไม่นับวันนี้และอนาคต)
+  let days = 0, jobs = 0;
+  for (const j of state.jobs) {
+    if (!(j.employeeIds || []).includes(eid) || XP_EXCLUDE_TYPES.includes(j.jobType) || ["cancelled", "postponed"].includes(j.status)) continue;
+    if (j.startDate > yesterday) continue;
+    const end = (j.endDate || j.startDate) < yesterday ? (j.endDate || j.startDate) : yesterday;
+    days += daysBetween(j.startDate, end); jobs++;
+  }
+  let i = LEVELS.length - 1;
+  while (i > 0 && days < LEVELS[i].min) i--;
+  const cur = LEVELS[i], next = LEVELS[i + 1] || null;
+  return { days, jobs, ...cur, next, pct: next ? Math.round(((days - cur.min) / (next.min - cur.min)) * 100) : 100 };
+}
+const tierOf = (lv) => (lv >= 10 ? "t4" : lv >= 7 ? "t3" : lv >= 4 ? "t2" : "t1");
+const lvBadge = (L) => `<span class="lv ${tierOf(L.lv)}" title="${esc(L.title)} · ออกงาน ${L.days} วัน"><small>LV</small>${L.lv}</span>`;
+const avatar = (e, cls = "") => `<span class="avatar ${cls}">${safeUrl(e.photoUrl) ? `<img src="${esc(safeUrl(e.photoUrl))}" alt="">` : esc((e.name || "?").replace(/^(นาย|นางสาว|นาง)/, "").trim().charAt(0))}</span>`;
+function viewEmployees() {
+  view.innerHTML = `
+    <div class="page-head"><h1>พนักงาน</h1>${can.admin() ? `<a class="btn primary" href="#/employee/new">+ เพิ่มพนักงาน</a>` : ""}</div>
+    <div class="filters" style="grid-template-columns:1fr auto auto">
+      <input id="eq" type="search" placeholder="ค้นหาชื่อ / รหัส / เบอร์โทร" value="${esc(empQ)}">
+      <button type="button" class="btn ${empRank ? "primary" : ""}" id="erank">จัดอันดับตามเลเวล</button>
+      ${can.admin() ? `<label class="chk"><input type="checkbox" id="einact" ${showInactive ? "checked" : ""}> แสดงคนที่ลาออก</label>` : "<span></span>"}
+    </div>
+    <div id="empList"></div>`;
+  const render = () => {
+    const q = empQ.trim().toLowerCase();
+    const list = state.employees.filter((e) => (showInactive || e.active !== false) && (!q || [e.name, e.empCode, e.phone].join(" ").toLowerCase().includes(q)));
+    const lv = new Map(list.map((e) => [e.id, empLevel(e.id)]));
+    const card = (e, rank) => { const L = lv.get(e.id); return `
+        <a class="emp-card ${e.active === false ? "inactive" : ""}" href="#/employee/${esc(e.id)}">${rank ? `<span class="rank-no">${rank}</span>` : ""}${avatar(e)}
+          <div class="emp-info"><div><b>${esc(e.name)}</b></div><div class="meta">${esc(e.empCode) || "-"}${e.phone ? " · " + esc(e.phone) : ""}</div>
+            <div class="lv-line">แรงค์ ${esc(L.title)} · ${L.days} วัน</div></div>${lvBadge(L)}</a>`; };
+    if (empRank) {
+      const sorted = [...list].sort((a, b) => lv.get(b.id).days - lv.get(a.id).days || a.name.localeCompare(b.name, "th"));
+      $("#empList").innerHTML = sorted.length ? `<p class="muted small" style="margin:.2rem 0 .6rem">เรียงตามจำนวนวันที่ออกงานมาแล้วจริง (นับเฉพาะวันที่ผ่านมาแล้ว ไม่นับวันนี้/งานที่ยังไม่ถึง วันหยุด อบรม ซื้อของ และงานที่ยกเลิก/เลื่อน)</p>
+        <div class="emp-grid rank">${sorted.map((e, i) => card(e, i + 1)).join("")}</div>` : `<div class="panel empty">ไม่พบพนักงาน</div>`;
+      return;
+    }
+    const groups = [...TEAMS, ""].map((t) => [t, list.filter((e) => (t ? e.team === t : !TEAMS.includes(e.team)))]).filter(([, l]) => l.length);
+    $("#empList").innerHTML = groups.length ? groups.map(([t, l]) => `
+      <h2 class="team-title">${esc(t || "ไม่ระบุทีม")} <span class="muted small">(${l.length})</span></h2>
+      <div class="emp-grid">${l.map((e) => card(e)).join("")}
+      </div>`).join("") : `<div class="panel empty">ไม่พบพนักงาน</div>`;
+  };
+  $("#erank").addEventListener("click", (ev) => { empRank = !empRank; ev.currentTarget.classList.toggle("primary", empRank); render(); });
+  $("#eq").addEventListener("input", (e) => { empQ = e.target.value; render(); });
+  $("#einact")?.addEventListener("change", (e) => { showInactive = e.target.checked; render(); });
+  render();
+}
+function trainingCell(t) {
+  if (!t || !t.status) return `<span class="t-wait">–</span>`;
+  const st = TRAINING_STATUS[t.status] || TRAINING_STATUS.pending;
+  let exp = "";
+  if (t.expireDate) {
+    const left = Math.round((parseIso(t.expireDate) - parseIso(today())) / 864e5);
+    exp = `<span class="t-exp ${left < 0 ? "over" : left <= 60 ? "soon" : ""}">${left < 0 ? "หมดอายุ " : "หมด "}${fmtDate(t.expireDate)}</span>`;
+  }
+  return `<span class="t-${st.cls}" title="${esc(st.label + (t.note ? " — " + t.note : ""))}">${st.icon} ${t.date ? fmtDate(t.date) : esc(t.note || st.label)}</span>${exp}`;
+}
+function viewEmployeeDetail(id) {
+  const e = findEmp(id);
+  if (!e) return notFound();
+  const jobs = state.jobs.filter((j) => (j.employeeIds || []).includes(id)).sort((a, b) => b.startDate.localeCompare(a.startDate));
+  const thisMonth = today().slice(0, 7);
+  const daysThisMonth = jobs.filter((j) => j.startDate.startsWith(thisMonth) && !["cancelled", "postponed"].includes(j.status)).reduce((s, j) => s + daysBetween(j.startDate, j.endDate), 0);
+  const tel = (e.phone || "").replace(/[^\d+]/g, "");
+  const L = empLevel(id);
+  view.innerHTML = `
+    <a class="back" href="#/employees">← กลับ</a>
+    <section class="panel">
+      <div class="profile">${avatar(e, "lg")}
+        <div style="flex:1"><h1>${esc(e.name)}</h1><div class="muted">${esc(e.empCode) || "-"} · ${esc(e.team) || "ไม่ระบุทีม"}${e.active === false ? " · <b class='t-bad'>ลาออกแล้ว</b>" : ""}</div></div>
+        <div class="actions">
+          ${tel ? `<a class="btn" href="tel:${esc(tel)}">โทร</a><a class="btn" href="sms:${esc(tel)}">SMS</a>` : ""}
+          ${e.email ? `<a class="btn" href="mailto:${esc(e.email)}">อีเมล</a>` : ""}
+          ${can.admin() ? `<a class="btn" href="#/employee/${esc(id)}/edit">แก้ไข</a>` : ""}
+        </div>
+      </div>
+      <div class="lv-panel">${lvBadge(L)}
+        <div class="lv-body"><div><b>แรงค์ ${esc(L.title)}</b> <span class="muted">· ออกงานแล้ว ${L.days} วัน (${L.jobs} งาน)</span></div>
+          <div class="lv-bar"><i style="width:${L.pct}%"></i></div>
+          <div class="muted small">${L.next ? `อีก ${L.next.min - L.days} วัน ถึงเลเวล ${L.next.lv} (แรงค์ ${esc(L.next.title)})` : "ถึงเลเวลสูงสุดแล้ว"}</div></div></div>
+      <dl class="grid-dl" style="margin-top:1rem">
+        <div><dt>เบอร์โทร</dt><dd>${esc(e.phone) || "-"}</dd></div>
+        <div><dt>อีเมล</dt><dd>${esc(e.email) || "-"}</dd></div>
+        <div><dt>งานทั้งหมด</dt><dd>${jobs.length} งาน</dd></div>
+        <div><dt>วันออกงานเดือนนี้</dt><dd>${daysThisMonth} วัน</dd></div>
+      </dl>
+    </section>
+    <section class="panel"><h2>การอบรม / ใบรับรอง</h2>
+      <dl class="grid-dl">${COURSES.map((c) => `<div><dt>${esc(c.name)}</dt><dd>${trainingCell(e.trainings?.[c.key])}</dd></div>`).join("")}</dl>
+    </section>
+    <section class="panel"><h2>ประวัติงาน</h2>
+      ${jobs.length ? `<div class="cards">${jobs.slice(0, 30).map(jobCard).join("")}</div>` : `<p class="muted">ยังไม่มีงาน</p>`}
+    </section>`;
+}
+function viewEmployeeForm(id) {
+  if (!can.admin()) return denied();
+  const e = id ? findEmp(id) : null;
+  if (id && !e) return notFound();
+  view.innerHTML = `
+    <a class="back" href="${id ? "#/employee/" + esc(id) : "#/employees"}">← กลับ</a>
+    <div class="page-head"><h1>${id ? "แก้ไขพนักงาน" : "เพิ่มพนักงาน"}</h1></div>
+    <form id="empForm" class="panel form" novalidate>
+      <label class="full">ชื่อ-นามสกุล *<input name="name" required value="${esc(e?.name)}" placeholder="เช่น นายสมชาย ใจดี"></label>
+      <label>รหัสพนักงาน<input name="empCode" value="${esc(e?.empCode)}"></label>
+      <label>ทีม<select name="team"><option value="">—</option>${TEAMS.map((t) => opt(t, t, e?.team)).join("")}</select></label>
+      <label>เบอร์โทร<input name="phone" type="tel" value="${esc(e?.phone)}"></label>
+      <label>อีเมล<input name="email" type="email" value="${esc(e?.email)}"></label>
+      <label class="full">ลิงก์รูปภาพ<input name="photoUrl" type="url" placeholder="https://" value="${esc(e?.photoUrl)}"></label>
+      <label class="chk full"><input type="checkbox" name="active" ${e?.active === false ? "" : "checked"}> ยังทำงานอยู่ (เอาออกเมื่อลาออก — ประวัติงานยังอยู่)</label>
+      <p id="formErr" class="form-error full" hidden></p>
+      <div class="form-actions full">
+        ${id ? `<button type="button" class="btn danger" id="delEmp" style="margin-right:auto">ลบ</button>` : ""}
+        <a class="btn ghost" href="${id ? "#/employee/" + esc(id) : "#/employees"}">ยกเลิก</a><button class="btn primary">บันทึก</button>
+      </div>
+    </form>`;
+  const f = $("#empForm");
+  f.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const d = { name: f.name.value.trim(), empCode: f.empCode.value.trim(), team: f.team.value, phone: f.phone.value.trim(), email: f.email.value.trim(), photoUrl: f.photoUrl.value.trim(), active: f.active.checked };
+    const p = $("#formErr");
+    if (!d.name) { p.textContent = "กรุณากรอกชื่อ"; p.hidden = false; return; }
+    if (d.photoUrl && !safeUrl(d.photoUrl)) { p.textContent = "ลิงก์รูปต้องขึ้นต้นด้วย https://"; p.hidden = false; return; }
+    await busy($("button.primary", f), async () => {
+      let nid = id;
+      if (id) { await api.update("employees", id, d); Object.assign(e, d); }
+      else { const item = await api.add("employees", { ...d, trainings: {} }); state.employees.push(item); nid = item.id; }
+      toast("บันทึกแล้ว"); location.hash = "#/employee/" + nid;
+    });
+  });
+  $("#delEmp")?.addEventListener("click", async (ev) => {
+    const used = state.jobs.filter((j) => (j.employeeIds || []).includes(id)).length;
+    const msg = used ? `${e.name} มีอยู่ใน ${used} งาน ถ้าลบ ชื่อในงานเหล่านั้นจะหายไป แนะนำให้เอาเครื่องหมาย “ยังทำงานอยู่” ออกแทน ต้องการลบจริงหรือไม่?` : `ลบ ${e.name}?`;
+    if (!(await confirmBox(msg, "ลบ"))) return;
+    await busy(ev.target, async () => { await api.remove("employees", id); state.employees = state.employees.filter((x) => x.id !== id); toast("ลบแล้ว"); location.hash = "#/employees"; });
+  });
+}
+
+/* ================================================================ 6) สถานะการอบรม */
+function viewTrainings() {
+  const emps = activeEmps();
+  const editable = can.admin();
+  const passedCount = (k) => emps.filter((e) => e.trainings?.[k]?.status === "passed" && !(e.trainings[k].expireDate && e.trainings[k].expireDate < today())).length;
+  const expiring = [];
+  emps.forEach((e) => COURSES.forEach((c) => {
+    const t = e.trainings?.[c.key];
+    if (t?.expireDate) {
+      const left = Math.round((parseIso(t.expireDate) - parseIso(today())) / 864e5);
+      if (left <= 60) expiring.push({ e, c, left, t });
+    }
+  }));
+  expiring.sort((a, b) => a.left - b.left);
+  view.innerHTML = `
+    <div class="page-head"><h1>สถานะการอบรม</h1>${editable ? `<span class="muted small">คลิกที่ช่องเพื่อแก้ไข</span>` : ""}</div>
+    ${expiring.length ? `<div class="alert" style="margin:0 0 1rem"><b>ใบรับรองหมดอายุ / ใกล้หมดอายุ (60 วัน):</b><br>
+      ${expiring.map(({ e, c, left, t }) => `${esc(e.name)} — ${esc(c.name)} (${left < 0 ? "หมดแล้ว" : "เหลือ " + left + " วัน"}, ${fmtDate(t.expireDate)})`).join("<br>")}</div>` : ""}
+    <div class="table-wrap"><table class="tr">
+      <thead><tr><th>รายชื่อพนักงาน</th>${COURSES.map((c) => `<th>${esc(c.name)}</th>`).join("")}</tr></thead>
+      <tbody>${emps.map((e) => `<tr><th><a href="#/employee/${esc(e.id)}">${esc(e.name)}</a></th>${COURSES.map((c) =>
+        `<td class="cell ${editable ? "editable" : ""}" data-e="${esc(e.id)}" data-c="${c.key}">${trainingCell(e.trainings?.[c.key])}</td>`).join("")}</tr>`).join("")}</tbody>
+      <tfoot><tr><th>ผ่าน (ยังไม่หมดอายุ)</th>${COURSES.map((c) => `<td>${passedCount(c.key)} / ${emps.length}</td>`).join("")}</tr></tfoot>
+    </table></div>
+    <p class="muted small" style="margin-top:.8rem">${Object.values(TRAINING_STATUS).map((s) => `<span class="t-${s.cls}">${s.icon}</span> ${s.label}`).join(" &nbsp; ")}</p>`;
+  if (editable) $$("td.cell").forEach((td) => (td.onclick = () => trainingForm(td.dataset.e, td.dataset.c)));
+}
+function trainingForm(eid, key) {
+  const e = findEmp(eid), course = COURSES.find((c) => c.key === key), t = e.trainings?.[key] || {};
+  const c = openModal(`<h2>${esc(course.name)}</h2><p class="muted" style="margin-top:-.6rem">${esc(e.name)}</p>
+    <form id="trForm" class="form" novalidate>
+      <label class="full">สถานะ<select name="status"><option value="">— ไม่ระบุ —</option>${Object.entries(TRAINING_STATUS).map(([k, s]) => opt(k, s.icon + " " + s.label, t.status)).join("")}</select></label>
+      <label>วันที่อบรม/ได้รับ<input type="date" name="date" value="${esc(t.date)}"></label>
+      <label>วันหมดอายุ<input type="date" name="expireDate" value="${esc(t.expireDate)}"></label>
+      <label class="full">หมายเหตุ<input name="note" value="${esc(t.note)}" placeholder="เช่น อบรมของบริษัท, สายตา"></label>
+      <div class="form-actions full"><button type="button" class="btn ghost" data-x>ยกเลิก</button><button class="btn primary">บันทึก</button></div>
+    </form>`);
+  $("[data-x]", c).onclick = closeModal;
+  const f = $("#trForm", c);
+  f.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const val = { status: f.status.value, date: f.date.value, expireDate: f.expireDate.value, note: f.note.value.trim() };
+    const trainings = { ...(e.trainings || {}), [key]: val };
+    await busy($("button.primary", f), async () => {
+      await api.update("employees", eid, { trainings });
+      e.trainings = trainings; closeModal(); toast("บันทึกแล้ว"); viewTrainings();
+    });
+  });
+}

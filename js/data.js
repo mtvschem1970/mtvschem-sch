@@ -1,0 +1,170 @@
+// ชั้นข้อมูล: หน้าเว็บเรียกผ่าน `api` อย่างเดียว
+// - โหมด firebase : เมื่อกรอก js/config.js แล้ว → Firebase Auth + Cloud Firestore
+// - โหมด demo     : ยังไม่กรอก config → เก็บใน localStorage ของเบราว์เซอร์ (ไว้ทดลองหน้าบ้าน)
+//
+// คอลเลกชันใน Firestore: users, employees, jobs, announcements
+
+import { firebaseConfig } from "./config.js";
+
+const configured = !!(firebaseConfig && firebaseConfig.apiKey && !firebaseConfig.apiKey.startsWith("YOUR_"));
+export const MODE = configured ? "firebase" : "demo";
+export const api = configured ? await createFirebaseApi(firebaseConfig) : createDemoApi();
+
+/* ------------------------------------------------------------------ Firebase */
+async function createFirebaseApi(cfg) {
+  const base = "https://www.gstatic.com/firebasejs/10.12.2";
+  const [appMod, authMod, fsMod] = await Promise.all([
+    import(`${base}/firebase-app.js`),
+    import(`${base}/firebase-auth.js`),
+    import(`${base}/firebase-firestore.js`),
+  ]);
+  const app = appMod.initializeApp(cfg);
+  const auth = authMod.getAuth(app);
+  const db = fsMod.getFirestore(app);
+  const { collection, getDocs, getDoc, doc, addDoc, updateDoc, deleteDoc } = fsMod;
+
+  return {
+    // cb(user|null, errorMessage?)
+    onAuthChange(cb) {
+      authMod.onAuthStateChanged(auth, async (u) => {
+        if (!u) return cb(null);
+        let p = {};
+        try {
+          const snap = await getDoc(doc(db, "users", u.uid));
+          if (snap.exists()) p = snap.data();
+        } catch (e) { console.warn(e); }
+        if (!p.role) {
+          await authMod.signOut(auth);
+          return cb(null, "บัญชีนี้ยังไม่ได้รับสิทธิ์ใช้งาน กรุณาติดต่อผู้ดูแลระบบ");
+        }
+        cb({ uid: u.uid, email: u.email, name: p.name || u.email, role: p.role, employeeId: p.employeeId || null });
+      });
+    },
+    login: (email, pw) => authMod.signInWithEmailAndPassword(auth, email, pw),
+    logout: () => authMod.signOut(auth),
+    resetPassword: (email) => authMod.sendPasswordResetEmail(auth, email),
+    async list(col) {
+      const snap = await getDocs(collection(db, col));
+      return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    },
+    async add(col, data) {
+      const ref = await addDoc(collection(db, col), data);
+      return { id: ref.id, ...data };
+    },
+    update: (col, id, data) => updateDoc(doc(db, col, id), data),
+    remove: (col, id) => deleteDoc(doc(db, col, id)),
+  };
+}
+
+/* ------------------------------------------------------------------ Demo (localStorage) */
+function createDemoApi() {
+  const KEY = "mtvschem_demo_db_v1";
+  const SKEY = "mtvschem_demo_session";
+  const USERS = [
+    { email: "admin@demo.local", password: "demo1234", name: "ผู้ดูแลระบบ (ทดลอง)", role: "admin" },
+    { email: "planner@demo.local", password: "demo1234", name: "หัวหน้างาน (ทดลอง)", role: "planner" },
+    { email: "staff@demo.local", password: "demo1234", name: "นายสมชาย ใจดี", role: "staff", employeeId: "e1" },
+  ];
+  let db = null;
+  try { db = JSON.parse(localStorage.getItem(KEY)); } catch { /* ignore */ }
+  if (!db) { db = seed(); save(); }
+  const listeners = [];
+
+  function save() { localStorage.setItem(KEY, JSON.stringify(db)); }
+  const later = (v) => new Promise((r) => setTimeout(() => r(v === undefined ? v : structuredClone(v)), 80));
+  function current() {
+    const u = USERS.find((x) => x.email === sessionStorage.getItem(SKEY));
+    return u ? { uid: u.email, email: u.email, name: u.name, role: u.role, employeeId: u.employeeId || null } : null;
+  }
+  const emit = () => listeners.forEach((f) => f(current()));
+
+  return {
+    demoUsers: USERS.map(({ email, role }) => ({ email, role })),
+    onAuthChange(cb) { listeners.push(cb); setTimeout(() => cb(current())); },
+    async login(email, pw) {
+      const u = USERS.find((x) => x.email === email.trim().toLowerCase() && x.password === pw);
+      await later();
+      if (!u) { const e = new Error("invalid"); e.code = "auth/invalid-credential"; throw e; }
+      sessionStorage.setItem(SKEY, u.email);
+      emit();
+    },
+    async logout() { sessionStorage.removeItem(SKEY); emit(); },
+    async resetPassword() { await later(); },
+    list: (col) => later(db[col] || []),
+    async add(col, data) {
+      const item = { id: crypto.randomUUID().slice(0, 12), ...data };
+      (db[col] ||= []).push(item); save();
+      return later(item);
+    },
+    async update(col, id, data) {
+      const it = (db[col] || []).find((x) => x.id === id);
+      if (!it) throw new Error("not found");
+      Object.assign(it, data); save();
+      return later();
+    },
+    async remove(col, id) { db[col] = (db[col] || []).filter((x) => x.id !== id); save(); return later(); },
+    resetDemo() { localStorage.removeItem(KEY); location.reload(); },
+  };
+}
+
+// ข้อมูลตัวอย่าง (สมมติ) — วันที่อิงจากวันนี้ เพื่อให้เห็นในปฏิทินเดือนปัจจุบัน
+function seed() {
+  const iso = (off) => {
+    const d = new Date(); d.setDate(d.getDate() + off);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  };
+  const now = new Date().toISOString();
+  const T = (s, date, exp) => ({ status: s, date: date ? iso(date) : "", expireDate: exp ? iso(exp) : "", note: "" });
+
+  const employees = [
+    ["e1", "นายสมชาย ใจดี", "1000001", "ทีมเสาร์ 1-3"],
+    ["e2", "นายสมศักดิ์ รักงาน", "1000002", "ทีมเสาร์ 1-3"],
+    ["e3", "นายวิชัย มั่นคง", "1000003", "ทีมเสาร์ 1-3"],
+    ["e4", "นายประเสริฐ ทองดี", "T1000004", "ทีมเสาร์ 1-3"],
+    ["e5", "นายอนุชา แสงทอง", "1000005", "ทีมเสาร์ 2-4"],
+    ["e6", "นายสุรชัย บุญมา", "1000006", "ทีมเสาร์ 2-4"],
+    ["e7", "นายธนากร ศรีสุข", "T1000007", "ทีมเสาร์ 2-4"],
+    ["e8", "นายพงศกร คำดี", "1000008", "ทีมโปรเจค"],
+    ["e9", "นางสาวกมลวรรณ ใจงาม", "1000009", "ทีมโปรเจค"],
+  ].map(([id, name, empCode, team], i) => ({
+    id, name, empCode, team, active: true, email: "", photoUrl: "",
+    phone: `080-000-00${String(i + 1).padStart(2, "0")}`,
+    trainings: {
+      fire: T("passed", -500, i === 3 ? -5 : 230),
+      medical: i % 4 === 2 ? T("failed") : T("passed", -300, i === 1 ? 40 : 65),
+      confined: i < 6 ? T("passed", -400, 330) : T("pending"),
+      permitter: T("passed", -400), supervisor: T("passed", -400), rescuer: T("passed", -400),
+      worker: i < 7 ? T("passed", -400) : T("pending"),
+      safetyLead: i === 0 || i === 4 ? T("passed", -600) : T("pending"),
+    },
+  }));
+
+  const J = (title, type, s, e, detail, emps, extra = {}) => ({
+    id: crypto.randomUUID().slice(0, 12), title, jobType: type, province: extra.province || "สมุทรปราการ",
+    docNo: extra.docNo || "", startDate: iso(s), endDate: iso(e), departTime: "08:30", detail,
+    headcount: emps.length, employeeIds: emps, status: extra.status || (e < 0 ? "done" : "planned"),
+    statusReason: extra.statusReason || "", createdAt: now, createdBy: "ข้อมูลตัวอย่าง", ...extra.report,
+  });
+  const jobs = [
+    J("โรงไฟฟ้าชีวมวล ตัวอย่าง 1", "งานสัญญาขายเคมี", -12, -10, "ล้าง Cooling + บ่อ", ["e1", "e2", "e3", "e5"], {
+      province: "ปราจีนบุรี", report: { gpsLat: 14.0509, gpsLng: 101.3717, actualDays: 3, actualHeadcount: 4, workStart: iso(-12) + "T09:00", workEnd: iso(-10) + "T16:30", issues: "ปั๊มน้ำหมุนเวียนมีเสียงดัง แจ้งลูกค้าแล้ว", estCost: 18500, reportedAt: now, reportedBy: "นายสมชาย ใจดี" } }),
+    J("โรงงานอาหาร ตัวอย่าง", "งานRO (ส่งเสริม)", -6, -6, "ถอดเมมเบรนลูกค้า 35 ท่อน และนำเมมเบรนสำรอง VS ไปใส่ 35 ท่อน", ["e5", "e6", "e7"], { province: "สมุทรสาคร" }),
+    J("โรงงานกระดาษ ตัวอย่าง", "งานRO (ส่งเสริม)", -6, -6, "ถอดเมมเบรน 15 ท่อนกลับมาล้าง", ["e1", "e4"], { status: "postponed", statusReason: "ผู้คุมงานของลูกค้าไม่อยู่ เลื่อนไปสัปดาห์หน้า", province: "พระนครศรีอยุธยา" }),
+    J("ลูกค้าบางพลี (ตัวอย่าง)", "งานสัญญาขายเคมี", -3, -3, "รีเจนเกลือถังกรอง", ["e2"]),
+    J("ลูกค้าบางพลี (ตัวอย่าง)", "งานสัญญาขายเคมี", 4, 4, "รีเจนเกลือถังกรอง", ["e2"]),
+    J("โรงไฟฟ้าขยะ ตัวอย่าง", "งานโปรเจค", 0, 2, "ติดตั้งชุด Feed เคมี + เดินท่อ\nเตรียมเสื้อผ้าค้าง 2 คืน", ["e8", "e9", "e3"], { province: "กรุงเทพมหานคร", status: "in_progress" }),
+    J("ฝึกซ้อมดับเพลิง (โรงงาน)", "อบรม", 3, 3, "อบรมดับเพลิงภายในโรงงาน", ["e1", "e2", "e3", "e4", "e5", "e6", "e7"]),
+    J("โรงงานเคมี ตัวอย่าง", "ดูหน้างาน", 6, 6, "ดูหน้างานระบบ Cooling ก่อนเสนอราคา", ["e8"], { province: "ระยอง" }),
+    J("โรงไฟฟ้า ตัวอย่าง 2", "งานสัญญาขายเคมี", 9, 14, "ล้างออยคูลเลอร์, คอนเดนเซอร์ ด้วยน้ำแรงดันสูง และขัดทำสี", ["e1", "e2", "e3", "e4", "e5", "e6"], { province: "สงขลา" }),
+    J("โรงงานยาง ตัวอย่าง", "งานRO (ส่งเสริม)", 11, 11, "เปลี่ยนสารกรองเรซิ่น 1 ถัง 650 ลิตร", ["e7"], { status: "cancelled", statusReason: "ลูกค้ายกเลิก รออะไหล่จากต่างประเทศ" }),
+    { ...J("วันหยุดประเพณี", "วันหยุด", 16, 18, "", []), province: "", departTime: "" },
+  ];
+
+  const announcements = [
+    { id: "a1", title: "เช็คลิสความปลอดภัยก่อนปฏิบัติงานล้าง Cooling", body: "กรอกก่อนปฏิบัติงานทุกครั้ง", link: "https://example.com/checklist", imageUrl: "", author: "ข้อมูลตัวอย่าง", pinned: true, createdAt: now },
+    { id: "a2", title: "วันหยุดประจำปี", body: "ดูรายการวันหยุดประจำปีได้ที่ลิงก์", link: "", imageUrl: "", author: "ข้อมูลตัวอย่าง", pinned: false, createdAt: now },
+    { id: "a3", title: "ข้อมูลบริษัท", body: "ที่อยู่สำนักงานใหญ่ / โรงงาน / เบอร์ติดต่อ HR\n(แก้ไขเป็นข้อมูลจริงหลังเชื่อม Firebase)", link: "", imageUrl: "", author: "ข้อมูลตัวอย่าง", pinned: false, createdAt: now },
+  ];
+
+  return { employees, jobs, announcements };
+}

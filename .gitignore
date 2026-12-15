@@ -1,0 +1,13 @@
+# ไฟล์ระบบ / ไฟล์ชั่วคราว
+.DS_Store
+Thumbs.db
+desktop.ini
+node_modules/
+*.log
+.vscode/
+.idea/
+# ไฟล์ข้อมูลจริงที่ export จาก Glide/Firebase (ห้ามอัปขึ้น GitHub)
+*.csv
+*.xlsx
+/data-export/
+.env
