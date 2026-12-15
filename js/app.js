@@ -62,7 +62,7 @@ async function busy(btn, fn) {
 }
 
 /* ================================================================ state & permissions */
-const state = { user: null, jobs: [], employees: [], announcements: [], settings: null, fullJobs: false, jobsCutoff: "" };
+const state = { user: null, jobs: [], employees: [], announcements: [], settings: null, xpBase: null, fullJobs: false, jobsCutoff: "" };
 let calendar = null, map = null, calDate = null;
 
 const role = () => state.user?.role;
@@ -102,7 +102,18 @@ function ensureFullJobs() {
 }
 async function loadAll() {
   stopListening();
-  state.jobsCutoff = addDays(today(), -365);
+  // ค่าตั้งค่าของแอดมิน: โหลดไม่ได้ (เช่น ยังไม่ได้เผยแพร่ Rules) ก็ไม่ให้แอปล่ม ใช้ค่าตั้งต้นแทน — โหลดก่อน เพราะ xpBase กำหนดจุดตัดของงานเก่า
+  await new Promise((resolve) => {
+    let first = true;
+    unsubs.push(api.subscribe("settings", (docs) => {
+      state.settings = docs.find((d) => d.id === "lists") || null;
+      state.xpBase = docs.find((d) => d.id === "xpBase") || null;
+      applySettings(state.settings);
+      if (first) { first = false; resolve(); } else scheduleRefresh();
+    }, (err) => { console.warn("settings", err); if (first) { first = false; resolve(); } }));
+  });
+  // ถ้ามียอดเลเวลสะสมของงานเก่าเก็บไว้ (xpBase) ใช้วันที่นั้นเป็นจุดตัด ไม่งั้นย้อนหลัง 1 ปี
+  state.jobsCutoff = state.xpBase?.cutoff || addDays(today(), -365);
   await Promise.all(["jobs", "employees", "announcements"].map((col) => new Promise((resolve, reject) => {
     let first = true;
     unsubs.push(api.subscribe(col, (docs) => {
@@ -111,15 +122,6 @@ async function loadAll() {
       if (first) { first = false; resolve(); } else scheduleRefresh();
     }, (err) => { if (first) { first = false; reject(err); } else console.warn(err); }, col === "jobs" ? { where: ["startDate", ">=", state.jobsCutoff] } : undefined));
   })));
-  // ค่าตั้งค่าของแอดมิน: โหลดไม่ได้ (เช่น ยังไม่ได้เผยแพร่ Rules) ก็ไม่ให้แอปล่ม ใช้ค่าตั้งต้นแทน
-  await new Promise((resolve) => {
-    let first = true;
-    unsubs.push(api.subscribe("settings", (docs) => {
-      state.settings = docs.find((d) => d.id === "lists") || null;
-      applySettings(state.settings);
-      if (first) { first = false; resolve(); } else scheduleRefresh();
-    }, (err) => { console.warn("settings", err); if (first) { first = false; resolve(); } }));
-  });
 }
 function scheduleRefresh() { clearTimeout(refreshTimer); refreshTimer = setTimeout(refreshView, 250); }
 // วาดหน้าปัจจุบันใหม่เมื่อข้อมูลเปลี่ยน — แต่ไม่วาดทับตอนกำลังกรอกฟอร์ม/พิมพ์/เปิดหน้าต่างย่อย เพื่อไม่ให้ข้อมูลที่พิมพ์หาย
@@ -244,9 +246,9 @@ const routes = [
   [/^#\/job\/([^/]+)\/edit$/, viewJobForm, "jobs", "job"],
   [/^#\/job\/([^/]+)\/report$/, viewReport, "jobs", "job"],
   [/^#\/announcements$/, viewAnnouncements, "announcements"],
-  [/^#\/employees$/, viewEmployees, "employees", "full"],
+  [/^#\/employees$/, viewEmployees, "employees", "levels"],
   [/^#\/employee\/new$/, () => viewEmployeeForm(null), "employees"],
-  [/^#\/employee\/([^/]+)$/, viewEmployeeDetail, "employees", "full"],
+  [/^#\/employee\/([^/]+)$/, viewEmployeeDetail, "employees", "levels"],
   [/^#\/employee\/([^/]+)\/edit$/, viewEmployeeForm, "employees", "full"],
   [/^#\/trainings$/, viewTrainings, "trainings"],
   [/^#\/users$/, viewUsers, "users"],
@@ -269,9 +271,9 @@ function route(opts) {
       // ปุ่ม + ลอย (มือถือ) ในหน้ารายการงาน/ปฏิทิน/รายละเอียดงาน
       $("#fab").hidden = !(can.edit() && (/^#\/(jobs|calendar)$/.test(h) || /^#\/job\/[^/]+$/.test(h)) && h !== "#/job/new");
       // หน้าที่ต้องใช้ประวัติงานทั้งหมด (หรือเปิดงานเก่าที่ยังไม่ได้โหลด) → โหลดงานเก่าก่อนค่อยวาดหน้า
-      if (!state.fullJobs && (need === "full" || (need === "job" && !findJob(decodeURIComponent(m[1]))))) {
+      if (!state.fullJobs && (need === "full" || (need === "levels" && !levelsReady()) || (need === "job" && !findJob(decodeURIComponent(m[1]))))) {
         view.innerHTML = `<div class="panel empty">กำลังโหลดประวัติงานเก่า…</div>`;
-        ensureFullJobs().then(() => { if ((location.hash || "#/jobs") === h) route({ keep: true }); })
+        ensureFullJobs().then(() => { maybeBuildXpBase(); if ((location.hash || "#/jobs") === h) route({ keep: true }); })
           .catch((e) => { view.innerHTML = `<div class="panel empty">โหลดประวัติงานเก่าไม่สำเร็จ (${esc(e.code || e.message)})<br><a href="#/jobs">กลับหน้าหลัก</a></div>`; });
         return;
       }
@@ -1185,14 +1187,38 @@ function annForm(a) {
 /* ================================================================ 5) พนักงาน */
 let empQ = "", showInactive = false, empRank = false;
 // เลเวล: จำนวนวันที่ออกงานจริง (งานที่จบแล้ว) → เลเวล พร้อมความคืบหน้าไปเลเวลถัดไป
-function empLevel(eid) {
-  const yesterday = addDays(today(), -1);   // นับเฉพาะวันที่ผ่านมาแล้วจริง (ไม่นับวันนี้และอนาคต)
-  let days = 0, jobs = 0;
+// วันออกงานของงานหนึ่ง (นับเฉพาะวันที่ผ่านมาแล้วจริง ไม่นับวันนี้และอนาคต) — คืน null ถ้าไม่นับ
+function xpDays(j, yesterday) {
+  if (XP_EXCLUDE_TYPES.includes(j.jobType) || ["cancelled", "postponed"].includes(j.status) || j.startDate > yesterday) return null;
+  const end = (j.endDate || j.startDate) < yesterday ? (j.endDate || j.startDate) : yesterday;
+  return daysBetween(j.startDate, end);
+}
+// คำนวณเลเวลได้โดยไม่ต้องโหลดงานเก่า: มียอดสะสมของงานก่อนจุดตัด (xpBase) ที่ตรงกับช่วงที่โหลดอยู่
+const levelsReady = () => state.fullJobs || (!!state.xpBase && state.xpBase.cutoff === state.jobsCutoff);
+// เก็บยอดวันออกงานของงานก่อนจุดตัดไว้ในฐานข้อมูล (เฉพาะแอดมิน) เพื่อให้หน้าพนักงานไม่ต้องโหลดงานเก่าทุกครั้ง
+async function buildXpBase(force) {
+  if (!can.admin() || !state.fullJobs) return false;
+  if (state.xpBase && !force) return false;
+  const cutoff = addDays(today(), -365), yesterday = addDays(today(), -1), days = {}, jobs = {};
   for (const j of state.jobs) {
-    if (!(j.employeeIds || []).includes(eid) || XP_EXCLUDE_TYPES.includes(j.jobType) || ["cancelled", "postponed"].includes(j.status)) continue;
-    if (j.startDate > yesterday) continue;
-    const end = (j.endDate || j.startDate) < yesterday ? (j.endDate || j.startDate) : yesterday;
-    days += daysBetween(j.startDate, end); jobs++;
+    if (j.startDate >= cutoff) continue;
+    const d = xpDays(j, yesterday);
+    if (d == null) continue;
+    for (const eid of j.employeeIds || []) { days[eid] = (days[eid] || 0) + d; jobs[eid] = (jobs[eid] || 0) + 1; }
+  }
+  await api.set("settings", "xpBase", { cutoff, days, jobs, updatedAt: new Date().toISOString() });
+  return true;
+}
+const maybeBuildXpBase = () => { buildXpBase(false).catch((e) => console.warn("xpBase", e)); };
+function empLevel(eid) {
+  const yesterday = addDays(today(), -1);
+  const useBase = !state.fullJobs && levelsReady();
+  let days = useBase ? state.xpBase.days?.[eid] || 0 : 0, jobs = useBase ? state.xpBase.jobs?.[eid] || 0 : 0;
+  for (const j of state.jobs) {
+    if (!(j.employeeIds || []).includes(eid)) continue;
+    const d = xpDays(j, yesterday);
+    if (d == null) continue;
+    days += d; jobs++;
   }
   let i = LEVELS.length - 1;
   while (i > 0 && days < LEVELS[i].min) i--;
@@ -1278,7 +1304,7 @@ function viewEmployeeDetail(id) {
       <dl class="grid-dl" style="margin-top:1rem">
         <div><dt>เบอร์โทร</dt><dd>${esc(e.phone) || "-"}</dd></div>
         <div><dt>อีเมล</dt><dd>${esc(e.email) || "-"}</dd></div>
-        <div><dt>งานทั้งหมด</dt><dd>${jobs.length} งาน</dd></div>
+        <div><dt>${state.fullJobs ? "งานทั้งหมด" : "งานที่โหลดไว้"}</dt><dd>${jobs.length} งาน</dd></div>
         <div><dt>วันออกงานเดือนนี้</dt><dd>${daysThisMonth} วัน</dd></div>
       </dl>
     </section>
@@ -1287,7 +1313,9 @@ function viewEmployeeDetail(id) {
     </section>
     <section class="panel"><h2>ประวัติงาน</h2>
       ${jobs.length ? `<div class="cards">${jobs.slice(0, 30).map(jobCard).join("")}</div>` : `<p class="muted">ยังไม่มีงาน</p>`}
+      ${state.fullJobs ? "" : `<p class="muted small">แสดงงานย้อนหลัง 1 ปีและงานล่วงหน้า · <button type="button" class="btn sm" id="empLoadOld">โหลดงานเก่าทั้งหมด</button></p>`}
     </section>`;
+  $("#empLoadOld")?.addEventListener("click", (ev) => { ev.target.disabled = true; ev.target.textContent = "กำลังโหลด…"; ensureFullJobs().then(() => route({ keep: true })).catch(() => { ev.target.textContent = "โหลดไม่สำเร็จ ลองใหม่"; ev.target.disabled = false; }); });
 }
 function viewEmployeeForm(id) {
   if (!can.admin()) return denied();
@@ -1388,6 +1416,11 @@ function viewSettings() {
         </div>`).join("")}
         <button type="button" class="btn sm" id="wAdd">+ เพิ่มรายการอุปกรณ์</button>
       </div>
+      <div class="panel"><h2>เลเวลพนักงาน</h2>
+        <p class="muted small">ระบบเก็บยอดวันออกงานของงานที่เก่ากว่า 1 ปีไว้ เพื่อให้หน้าพนักงานแสดงเลเวลได้โดยไม่ต้องโหลดงานเก่าทุกครั้ง (ช่วยประหยัดโควตา Firebase)${state.xpBase ? `<br>คำนวณล่าสุด: ${esc(fmtDate((state.xpBase.updatedAt || "").slice(0, 10)))} · นับงานก่อน ${esc(fmtDate(state.xpBase.cutoff))}` : "<br>ยังไม่เคยคำนวณ — จะคำนวณอัตโนมัติเมื่อแอดมินเปิดหน้าพนักงานครั้งแรก"}</p>
+        <button type="button" class="btn" id="rebaseBtn">คำนวณยอดเลเวลของงานเก่าใหม่</button>
+        <p class="muted small">กดเมื่อมีการแก้ไขงานเก่า หรือเมื่อผ่านไปนานแล้ว (เพื่อเลื่อนจุดตัดให้เป็น 1 ปีล่าสุด) มีผลกับทุกคนหลังโหลดหน้าเว็บใหม่</p>
+      </div>
       <div class="form-actions"><button type="button" class="btn ghost" id="setReset">คืนค่าเริ่มต้น</button><button type="button" class="btn primary" id="setSave2">บันทึก</button></div>`;
     $$("[data-act]").forEach((b) => (b.onclick = () => {
       sync(); const i = +b.dataset.i, a = b.dataset.act;
@@ -1399,6 +1432,12 @@ function viewSettings() {
     $("#tAdd").onclick = () => { sync(); types.push({ name: "", color: "#475569" }); draw(); $$("[data-tn]").pop().focus(); };
     $("#wAdd").onclick = () => { sync(); wash.push(""); draw(); $$("[data-wi] input").pop().focus(); };
     $("#sAdd").onclick = () => { sync(); snips.push(""); draw(); $$("[data-si] input").pop().focus(); };
+    $("#rebaseBtn").onclick = async (ev) => {
+      const b = ev.target; b.disabled = true; b.textContent = "กำลังคำนวณ…";
+      try { await ensureFullJobs(); await buildXpBase(true); toast("คำนวณแล้ว (มีผลเต็มที่หลังโหลดหน้าเว็บใหม่)"); }
+      catch (e) { toast("คำนวณไม่สำเร็จ: " + (e.code || e.message)); }
+      b.disabled = false; b.textContent = "คำนวณยอดเลเวลของงานเก่าใหม่";
+    };
     $("#setReset").onclick = async () => {
       if (!(await confirmBox("คืนรายการทั้งหมดเป็นค่าเริ่มต้น? (ต้องกดบันทึกอีกครั้งจึงจะมีผลจริง)", "คืนค่า"))) return;
       types = DEFAULT_JOB_TYPES.map((t) => ({ ...t })); snips = [...DEFAULT_SNIPPETS]; wash = [...DEFAULT_WASH_ITEMS]; draw();
