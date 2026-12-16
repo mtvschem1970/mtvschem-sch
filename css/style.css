@@ -454,3 +454,10 @@ html[data-theme="dark"] .leaflet-tile { filter: brightness(.75) contrast(1.1) sa
 .set-row input.emoji-in { flex: none; width: 56px; text-align: center; font-size: 1.15rem; padding-left: .2rem; padding-right: .2rem; }
 
 .status.urgent { background: #c2410c; color: #fff; border-color: #c2410c; }
+
+/* น้ำ/เคมีที่ใช้ล้าง */
+.wu-box { margin-top: .6rem; padding: .6rem .7rem; border: 1px solid var(--line); border-radius: 10px; display: grid; gap: .45rem; }
+.wu-row { display: flex; align-items: center; justify-content: space-between; gap: .5rem; font-weight: 500; }
+.wu-row input { width: 7rem; text-align: right; }
+.wu-chem { display: grid; grid-template-columns: 1fr 6rem auto; gap: .4rem; }
+.wu-chem input[type=number] { text-align: right; }

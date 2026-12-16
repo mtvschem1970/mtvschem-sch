@@ -1,6 +1,6 @@
 ﻿import { api, MODE } from "./data.js";
 import { DRIVE_UPLOAD_URL } from "./config.js";
-import { PROVINCES, JOB_TYPES, LEGACY_JOB_TYPES, typeColor, typeEmoji, STATUSES, TEAMS, ROLES, COURSES, TRAINING_STATUS, DETAIL_SNIPPETS, LEVELS, XP_EXCLUDE_TYPES, DEFAULT_JOB_TYPES, DEFAULT_SNIPPETS, applySettings, PHOTO_PHASES, MAX_PHOTOS, WASH_ITEMS, DEFAULT_WASH_ITEMS } from "./constants.js";
+import { PROVINCES, JOB_TYPES, LEGACY_JOB_TYPES, typeColor, typeEmoji, STATUSES, TEAMS, ROLES, COURSES, TRAINING_STATUS, DETAIL_SNIPPETS, LEVELS, XP_EXCLUDE_TYPES, DEFAULT_JOB_TYPES, DEFAULT_SNIPPETS, applySettings, PHOTO_PHASES, MAX_PHOTOS, WASH_ITEMS, DEFAULT_WASH_ITEMS, CHEMICALS } from "./constants.js";
 
 /* ================================================================ helpers */
 const $ = (s, el = document) => el.querySelector(s);
@@ -142,7 +142,7 @@ const AUDIT_FIELDS = {
   title: "ชื่องาน/ลูกค้า", province: "จังหวัด", jobType: "ประเภทงาน", docNo: "เลขที่เอกสาร", status: "สถานะ", statusReason: "เหตุผล",
   startDate: "วันที่ไป", endDate: "วันที่กลับ", departTime: "เวลานัดออกเดินทาง", headcount: "จำนวนคน", detail: "รายละเอียดงาน", employeeIds: "พนักงาน",
   actualDays: "จำนวนวันจริง", actualHeadcount: "จำนวนคนจริง", workStart: "เริ่มงานจริง", workEnd: "จบงานจริง", issues: "ปัญหา/หมายเหตุ", estCost: "ค่าใช้จ่ายโดยประมาณ",
-  empRanges: "ช่วงวันที่ของพนักงานแต่ละคน", transfers: "ประวัติการโอนคน", urgent: "งานด่วน/แทรก", gpsLat: "พิกัด (ละติจูด)", gpsLng: "พิกัด (ลองจิจูด)", washCounts: "อุปกรณ์ที่ล้าง", photos: "รูปประกอบ", driveFolderUrl: "โฟลเดอร์รูป",
+  empRanges: "ช่วงวันที่ของพนักงานแต่ละคน", transfers: "ประวัติการโอนคน", urgent: "งานด่วน/แทรก", gpsLat: "พิกัด (ละติจูด)", gpsLng: "พิกัด (ลองจิจูด)", washCounts: "อุปกรณ์ที่ล้าง", washUse: "น้ำ/เคมีที่ใช้ล้าง", photos: "รูปประกอบ", driveFolderUrl: "โฟลเดอร์รูป",
 };
 const AUDIT_SKIP = new Set(["updatedAt", "updatedBy", "createdAt", "createdBy", "reportedAt", "reportedBy"]);
 const AUDIT_ACTIONS = { create: "สร้างงาน", update: "แก้ไขแผนงาน", report: "บันทึก Report", delete: "ลบงาน", import: "นำเข้าข้อมูล", backup: "สำรองข้อมูล", restore: "กู้คืนข้อมูล", transfer: "โอนคนระหว่างงาน" };
@@ -564,7 +564,15 @@ function viewJobDetail(id) {
         </dl>
         <h3>ปัญหาที่พบ / บันทึกช่วยจำ</h3><p class="pre">${esc(j.issues) || "-"}</p>`
         : `<p class="muted">ยังไม่ได้บันทึก Report</p>`}
-      ${(() => { const wc = j.washCounts || {}, ks = washKeys(wc).filter((k) => Number(wc[k]) > 0); return ks.length ? `<h3>สรุปอุปกรณ์ที่ล้าง <span class="muted">(รวม ${ks.reduce((n, k) => n + Number(wc[k]), 0)} ตัว)</span></h3><dl class="grid-dl">${ks.map((k) => `<div><dt>${esc(k)}</dt><dd>${Number(wc[k])} ตัว</dd></div>`).join("")}</dl>` : ""; })()}
+      ${(() => {
+        const wc = j.washCounts || {}, wu = j.washUse || {}, ks = washKeys(wc).filter((k) => Number(wc[k]) > 0);
+        if (!ks.length) return "";
+        const use = (k) => { const u = wu[k] || {}, ch = (u.chems || []).filter((c) => c.name && Number(c.l) > 0); return [u.water > 0 ? `น้ำ ${fmtNum(u.water)} ลิตร` : "", ...ch.map((c) => `${esc(c.name)} ${fmtNum(c.l)} ลิตร`)].filter(Boolean).join(" · "); };
+        const water = ks.reduce((n, k) => n + (Number(wu[k]?.water) || 0), 0), tot = {};
+        ks.forEach((k) => (wu[k]?.chems || []).forEach((c) => { if (c.name && Number(c.l) > 0) tot[c.name] = (tot[c.name] || 0) + Number(c.l); }));
+        const sum = [water > 0 ? `น้ำรวม ${fmtNum(water)} ลิตร` : "", ...Object.entries(tot).map(([n, l]) => `${esc(n)} รวม ${fmtNum(l)} ลิตร`)].filter(Boolean).join(" · ");
+        return `<h3>สรุปอุปกรณ์ที่ล้าง <span class="muted">(รวม ${ks.reduce((n, k) => n + Number(wc[k]), 0)} ตัว)</span></h3><dl class="grid-dl">${ks.map((k) => `<div><dt>${esc(k)}</dt><dd>${Number(wc[k])} ตัว${use(k) ? `<div class="muted small">${use(k)}</div>` : ""}</dd></div>`).join("")}</dl>${sum ? `<p class="small"><b>รวมทั้งงาน:</b> ${sum}</p>` : ""}`;
+      })()}
       ${photoGallery(j)}
       ${hasGps ? `<h3>พิกัด GPS <a class="small" target="_blank" rel="noopener" href="https://www.google.com/maps?q=${j.gpsLat},${j.gpsLng}">เปิดใน Google Maps ↗</a></h3><div id="map" class="map"></div>` : ""}
     </section>`;
@@ -1066,6 +1074,8 @@ function viewReport(id) {
       <div class="full">
         <label>สรุปจำนวนอุปกรณ์ที่ล้าง <span class="hint">— ใส่เฉพาะที่ล้าง (ตัว)</span></label>
         <div class="wash-grid">${washKeys(j.washCounts).map((k) => `<label class="wash-item"><span>${esc(k)}</span><input type="number" min="0" max="999" inputmode="numeric" data-wash="${esc(k)}" value="${esc((j.washCounts || {})[k] ?? "")}" placeholder="0"></label>`).join("") || '<span class="muted small">ยังไม่มีรายการ (แอดมินเพิ่มได้ที่ ผู้ใช้งาน → ตั้งค่ารายการ)</span>'}</div>
+        <div id="washUse"></div>
+        <datalist id="chemList">${CHEMICALS.map((c) => `<option value="${esc(c)}">`).join("")}</datalist>
       </div>
       <label class="full">ปัญหาที่พบ / บันทึกช่วยจำ<textarea name="issues" rows="4">${esc(j.issues)}</textarea></label>
       <div class="full" id="photoBox"></div>
@@ -1085,6 +1095,30 @@ function viewReport(id) {
       { enableHighAccuracy: true, timeout: 15000 });
     const done = () => { e.target.disabled = false; e.target.textContent = "ใช้ตำแหน่งปัจจุบัน"; };
   });
+  /* ---------- น้ำ/เคมีที่ใช้ล้างของอุปกรณ์แต่ละชนิด (เฉพาะชนิดที่กรอกจำนวนตัวแล้ว) */
+  const wu = {};
+  Object.entries(j.washUse || {}).forEach(([k, u]) => (wu[k] = { water: u.water ?? "", chems: (u.chems || []).map((c) => ({ name: c.name || "", l: c.l ?? "" })) }));
+  const wuRead = () => $$("[data-wu]", f).forEach((el) => {
+    const [k, kind, i] = [el.dataset.wu, el.dataset.k, +el.dataset.i], u = (wu[k] = wu[k] || { water: "", chems: [] });
+    if (kind === "water") u.water = el.value; else if (u.chems[i]) u.chems[i][kind === "cn" ? "name" : "l"] = el.value;
+  });
+  function drawWu() {
+    wuRead();
+    const ks = $$("[data-wash]", f).filter((i) => Number(i.value) > 0).map((i) => i.dataset.wash);
+    $("#washUse").innerHTML = ks.map((k) => { const u = (wu[k] = wu[k] || { water: "", chems: [] }); return `<div class="wu-box"><b>${esc(k)}</b>
+      <label class="wu-row">น้ำที่ใช้ (ลิตร)<input type="number" min="0" step="any" inputmode="decimal" data-wu="${esc(k)}" data-k="water" value="${esc(u.water)}" placeholder="0"></label>
+      ${u.chems.map((c, i) => `<div class="wu-chem"><input type="text" list="chemList" placeholder="ชื่อเคมี" data-wu="${esc(k)}" data-k="cn" data-i="${i}" value="${esc(c.name)}"><input type="number" min="0" step="any" inputmode="decimal" placeholder="ลิตร" data-wu="${esc(k)}" data-k="cl" data-i="${i}" value="${esc(c.l)}"><button type="button" class="btn sm" data-wudel="${esc(k)}" data-i="${i}" aria-label="เอาเคมีออก">✕</button></div>`).join("")}
+      <button type="button" class="btn sm" data-wuadd="${esc(k)}">+ เพิ่มเคมี</button></div>`; }).join("");
+  }
+  f.addEventListener("input", (e) => { if (e.target.matches("[data-wash]")) drawWu(); });
+  f.addEventListener("click", (e) => {
+    const a = e.target.closest("[data-wuadd]"), d = e.target.closest("[data-wudel]");
+    if (!a && !d) return;
+    wuRead();
+    if (a) wu[a.dataset.wuadd].chems.push({ name: "", l: "" }); else wu[d.dataset.wudel].chems.splice(+d.dataset.i, 1);
+    drawWu();
+  });
+  drawWu();
   /* ---------- รูปประกอบ: ย่อ/บีบอัดในเครื่อง แล้วอัปโหลดขึ้น Google Drive ทันทีที่เลือก */
   const photoOn = !!DRIVE_UPLOAD_URL && MODE === "firebase";
   const photos = {};
@@ -1165,6 +1199,13 @@ function viewReport(id) {
     };
     if (can.edit() && f.estCost) d.estCost = numOrNull(f.estCost.value);
     d.washCounts = Object.fromEntries($$("[data-wash]", f).map((i) => [i.dataset.wash, Math.max(0, Math.round(Number(i.value) || 0))]).filter(([, n]) => n > 0));
+    wuRead();
+    d.washUse = {};
+    Object.keys(d.washCounts).forEach((k) => {
+      const u = wu[k]; if (!u) return;
+      const water = Number(u.water) || 0, chems = u.chems.map((c) => ({ name: c.name.trim(), l: Number(c.l) || 0 })).filter((c) => c.name && c.l > 0);
+      if (water > 0 || chems.length) d.washUse[k] = { water, chems };
+    });
     if (photoOn || (j.photos && Object.keys(j.photos).length)) {
       d.photos = Object.fromEntries(PHOTO_PHASES.map((p) => [p.key, photos[p.key].filter((x) => x.id).map((x) => ({ id: x.id, cap: x.cap.trim() }))]));
       d.driveFolderUrl = folderUrl;
@@ -1178,6 +1219,7 @@ function viewReport(id) {
 }
 
 // รายการอุปกรณ์ที่ล้าง: ตามที่แอดมินตั้งไว้ + ชื่อเก่าที่เคยบันทึกไว้ในงานนี้ (กันข้อมูลหายถ้าแอดมินเปลี่ยนรายการ)
+const fmtNum = (n) => Number(n).toLocaleString("th-TH", { maximumFractionDigits: 2 });
 const washKeys = (wc) => [...WASH_ITEMS, ...Object.keys(wc || {}).filter((k) => !WASH_ITEMS.includes(k))];
 
 /* ================================================================ รูปประกอบงาน (เก็บใน Google Drive ผ่าน Apps Script — ใน Firebase เก็บแค่ไอดีไฟล์ + คำอธิบาย) */
@@ -1611,13 +1653,14 @@ const userErr = (e) => USER_ERR[e.code] || USER_ERR[String(e.message).split(" ")
 /* ================================================================ ตั้งค่ารายการ (แอดมิน) */
 function viewSettings() {
   if (!can.admin()) return denied();
-  let types = JOB_TYPES.map((t) => ({ ...t })), snips = [...DETAIL_SNIPPETS], wash = [...WASH_ITEMS];
+  let types = JOB_TYPES.map((t) => ({ ...t })), snips = [...DETAIL_SNIPPETS], wash = [...WASH_ITEMS], chems = [...CHEMICALS];
   let icon = state.settings?.icon || "", iconSize = state.settings?.iconSize || 256, iconBg = state.settings?.iconBg || "#ffffff", appName = state.settings?.appName || "";
   const LOCKED = new Set(XP_EXCLUDE_TYPES); // ชื่อที่ระบบใช้คำนวณเลเวล/วันหยุด — เปลี่ยนสีได้ แต่ลบ/เปลี่ยนชื่อไม่ได้
   const sync = () => {
     $$("[data-ti]").forEach((r) => { const t = types[+r.dataset.ti]; t.name = $("[data-tn]", r).value; t.color = $("[data-tc]", r).value; t.emoji = firstGlyph($("[data-te]", r).value); });
     $$("[data-si]").forEach((r) => { snips[+r.dataset.si] = $("input", r).value; });
     $$("[data-wi]").forEach((r) => { wash[+r.dataset.wi] = $("input", r).value; });
+    $$("[data-ci]").forEach((r) => { chems[+r.dataset.ci] = $("input", r).value; });
     if ($("#appName")) { appName = $("#appName").value; iconBg = $("#iconBg").value; }
   };
   const move = (arr, i, d) => { const j = i + d; if (j >= 0 && j < arr.length) [arr[i], arr[j]] = [arr[j], arr[i]]; };
@@ -1661,6 +1704,17 @@ function viewSettings() {
         </div>`).join("")}
         <button type="button" class="btn sm" id="wAdd">+ เพิ่มรายการอุปกรณ์</button>
       </div>
+      <div class="panel">
+        <h2 style="margin-top:0">รายชื่อเคมีที่ใช้ล้าง (เลือกใน Report)</h2>
+        <p class="muted small">ช่างเลือกชื่อเคมีจากรายการนี้ แล้วใส่จำนวนลิตรที่ใช้ของอุปกรณ์แต่ละชนิด (ใช้ได้หลายตัวต่อชนิด) · ถ้าลบหรือเปลี่ยนชื่อ ข้อมูลที่เคยบันทึกไว้ในงานเก่าไม่หาย</p>
+        ${chems.map((t, i) => `<div class="set-row" data-ci="${i}">
+          <input type="text" value="${esc(t)}" placeholder="ชื่อเคมี">
+          <button type="button" class="btn sm" data-act="cup" data-i="${i}" aria-label="เลื่อนขึ้น">↑</button>
+          <button type="button" class="btn sm" data-act="cdown" data-i="${i}" aria-label="เลื่อนลง">↓</button>
+          <button type="button" class="btn sm" data-act="cdel" data-i="${i}" aria-label="ลบ">✕</button>
+        </div>`).join("")}
+        <button type="button" class="btn sm" id="cAdd">+ เพิ่มเคมี</button>
+      </div>
       <div class="panel"><h2>ไอคอนเว็บ (ทางลัดบนมือถือ)</h2>
         <p class="muted small">ใช้เป็นไอคอนแท็บเบราว์เซอร์ และเป็นไอคอนตอนเพิ่มทางลัดหน้าจอมือถือ เลือกรูปโลโก้ (ระบบตัดกลางภาพเป็นสี่เหลี่ยมจัตุรัสให้) · คนที่เพิ่มทางลัดไว้แล้วต้องลบทางลัดเดิมแล้วเพิ่มใหม่ ไอคอนถึงจะเปลี่ยน</p>
         <div style="display:flex;gap:1rem;align-items:center;flex-wrap:wrap">
@@ -1684,9 +1738,11 @@ function viewSettings() {
       if (a === "tup") move(types, i, -1); else if (a === "tdown") move(types, i, 1); else if (a === "tdel") types.splice(i, 1);
       else if (a === "sup") move(snips, i, -1); else if (a === "sdown") move(snips, i, 1); else if (a === "sdel") snips.splice(i, 1);
       else if (a === "wup") move(wash, i, -1); else if (a === "wdown") move(wash, i, 1); else if (a === "wdel") wash.splice(i, 1);
+      else if (a === "cup") move(chems, i, -1); else if (a === "cdown") move(chems, i, 1); else if (a === "cdel") chems.splice(i, 1);
       draw();
     }));
     $("#tAdd").onclick = () => { sync(); types.push({ name: "", color: "#475569", emoji: "" }); draw(); $$("[data-tn]").pop().focus(); };
+    $("#cAdd").onclick = () => { sync(); chems.push(""); draw(); $$("[data-ci] input").pop().focus(); };
     $("#wAdd").onclick = () => { sync(); wash.push(""); draw(); $$("[data-wi] input").pop().focus(); };
     $("#sAdd").onclick = () => { sync(); snips.push(""); draw(); $$("[data-si] input").pop().focus(); };
     $("#iconFile").onchange = async (ev) => {
@@ -1705,20 +1761,20 @@ function viewSettings() {
     };
     $("#setReset").onclick = async () => {
       if (!(await confirmBox("คืนรายการทั้งหมดเป็นค่าเริ่มต้น? (ต้องกดบันทึกอีกครั้งจึงจะมีผลจริง)", "คืนค่า"))) return;
-      types = DEFAULT_JOB_TYPES.map((t) => ({ ...t })); snips = [...DEFAULT_SNIPPETS]; wash = [...DEFAULT_WASH_ITEMS]; draw();
+      types = DEFAULT_JOB_TYPES.map((t) => ({ ...t })); snips = [...DEFAULT_SNIPPETS]; wash = [...DEFAULT_WASH_ITEMS]; chems = []; draw();
     };
     $$("#setSave, #setSave2").forEach((b) => (b.onclick = () => save(b)));
   }
   async function save(btn) {
     sync();
-    const ty = types.map((t) => ({ name: t.name.trim(), color: t.color, emoji: t.emoji || "" })), sn = snips.map((x) => x.trim()).filter(Boolean), wn = [...new Set(wash.map((x) => x.trim()).filter(Boolean))];
+    const ty = types.map((t) => ({ name: t.name.trim(), color: t.color, emoji: t.emoji || "" })), sn = snips.map((x) => x.trim()).filter(Boolean), wn = [...new Set(wash.map((x) => x.trim()).filter(Boolean))], cn = [...new Set(chems.map((x) => x.trim()).filter(Boolean))];
     if (!ty.length || ty.some((t) => !t.name)) return toast("ชื่อประเภทงานห้ามว่าง", "error");
     if (new Set(ty.map((t) => t.name)).size !== ty.length) return toast("มีชื่อประเภทงานซ้ำกัน", "error");
     const names = new Set(ty.map((t) => t.name));
     // ประเภทเดิมที่ถูกลบ/เปลี่ยนชื่อ → เก็บเป็นประเภทเก่า เพื่อให้งานเก่ายังมีสีและกรองได้
     const legacy = [...LEGACY_JOB_TYPES, ...JOB_TYPES].filter((t) => !names.has(t.name)).map((t) => ({ name: t.name, color: t.color, emoji: t.emoji || "" }));
     await busy(btn, async () => {
-      const data = { jobTypes: ty, snippets: sn, washItems: wn, legacyTypes: legacy, icon, iconSize, iconBg, appName: appName.trim(), updatedAt: new Date().toISOString(), updatedBy: state.user.name };
+      const data = { jobTypes: ty, snippets: sn, washItems: wn, chemicals: cn, legacyTypes: legacy, icon, iconSize, iconBg, appName: appName.trim(), updatedAt: new Date().toISOString(), updatedBy: state.user.name };
       await api.set("settings", "lists", data);
       state.settings = { id: "lists", ...data }; applySettings(state.settings); applyAppIcon(state.settings);
       toast("บันทึกการตั้งค่าแล้ว"); location.hash = "#/users";

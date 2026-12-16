@@ -75,7 +75,7 @@ export const DETAIL_SNIPPETS = [
 export const QUICK_TIMES = ["06:00", "07:00", "07:30", "08:00", "08:30", "09:00", "13:00"];
 
 // ฟิลด์ที่ "ช่าง" แก้ได้เอง (บันทึก Report) — ต้องตรงกับ firestore.rules
-export const REPORT_FIELDS = ["status", "statusReason", "gpsLat", "gpsLng", "actualDays", "actualHeadcount", "workStart", "workEnd", "issues", "photos", "driveFolderUrl", "washCounts", "reportedAt", "reportedBy"];
+export const REPORT_FIELDS = ["status", "statusReason", "gpsLat", "gpsLng", "actualDays", "actualHeadcount", "workStart", "workEnd", "issues", "photos", "driveFolderUrl", "washCounts", "washUse", "reportedAt", "reportedBy"];
 
 // เลเวลพนักงาน: นับจากจำนวนวันที่ออกงานจริง (งานที่จบแล้ว ไม่นับวันหยุด/อบรม/ซื้อของ/งานที่ยกเลิก-เลื่อน)
 export const XP_EXCLUDE_TYPES = ["วันหยุด", "อบรม", "อบรมเพื่อเข้าหน้างาน", "ซื้อของ"];
@@ -99,6 +99,7 @@ export const DEFAULT_SNIPPETS = [...DETAIL_SNIPPETS];
 // รายการอุปกรณ์ที่ล้าง (สรุปจำนวนตัวในหน้า Report) — แอดมินเพิ่ม/แก้ได้ในหน้าตั้งค่ารายการ
 export const WASH_ITEMS = ["Condenser", "Coolgen", "Air Cooler", "Oil Cooler", "Clarify", "Cooling ตึก", "Cooling เหลี่ยม", "Cooling กลม", "Boiler"];
 export const DEFAULT_WASH_ITEMS = [...WASH_ITEMS];
+export const CHEMICALS = []; // รายชื่อเคมีที่ใช้ล้าง (แอดมินตั้งในหน้า ตั้งค่ารายการ)
 export function applySettings(s) {
   const types = s && Array.isArray(s.jobTypes) && s.jobTypes.length ? s.jobTypes : DEFAULT_JOB_TYPES;
   JOB_TYPES.splice(0, JOB_TYPES.length, ...types.map((t) => ({ name: String(t.name), color: t.color || "#475569", emoji: String(t.emoji || "") })));
@@ -110,6 +111,7 @@ export function applySettings(s) {
   DETAIL_SNIPPETS.splice(0, DETAIL_SNIPPETS.length, ...snips.map(String));
   const wash = s && Array.isArray(s.washItems) ? s.washItems : DEFAULT_WASH_ITEMS;
   WASH_ITEMS.splice(0, WASH_ITEMS.length, ...wash.map(String));
+  CHEMICALS.splice(0, CHEMICALS.length, ...(s && Array.isArray(s.chemicals) ? s.chemicals : []).map(String));
 }
 
 // รูปในหน้า Report: 4 ช่วง ช่วงละไม่เกิน 10 รูป
