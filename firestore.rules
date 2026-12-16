@@ -53,6 +53,15 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
 
+    // บันทึกกิจกรรม (ใครบันทึก/แก้/ลบงานอะไร): ทุกคนที่ล็อกอินเขียนเพิ่มได้ (ต้องเป็น uid ของตัวเองและเวลาจากเซิร์ฟเวอร์), แก้/ลบไม่ได้, อ่านได้เฉพาะแอดมิน
+    match /auditLogs/{logId} {
+      allow read: if isAdmin();
+      allow create: if isMember()
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.at == request.time;
+      allow update, delete: if false;
+    }
+
     // อย่างอื่นปิดหมด
     match /{document=**} {
       allow read, write: if false;

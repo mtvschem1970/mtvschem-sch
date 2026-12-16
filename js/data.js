@@ -24,7 +24,7 @@ async function createFirebaseApi(cfg) {
   let db;
   try { db = fsMod.initializeFirestore(app, { localCache: fsMod.persistentLocalCache({ tabManager: fsMod.persistentMultipleTabManager() }) }); }
   catch (e) { console.warn("local cache unavailable, using memory only", e); db = fsMod.getFirestore(app); }
-  const { collection, getDocs, getDoc, doc, addDoc, setDoc, updateDoc, deleteDoc, onSnapshot, query, where } = fsMod;
+  const { collection, getDocs, getDoc, doc, addDoc, setDoc, updateDoc, deleteDoc, onSnapshot, query, where, orderBy, limit, serverTimestamp } = fsMod;
 
   return {
     // cb(user|null, errorMessage?)
@@ -91,6 +91,13 @@ async function createFirebaseApi(cfg) {
     },
     update: (col, id, data) => updateDoc(doc(db, col, id), data),
     set: (col, id, data) => setDoc(doc(db, col, id), data),
+    // บันทึกกิจกรรม (เขียนเพิ่มอย่างเดียว อ่านได้เฉพาะแอดมิน — ดู firestore.rules)
+    log: (data) => addDoc(collection(db, "auditLogs"), { ...data, uid: auth.currentUser.uid, at: serverTimestamp() }),
+    async logs({ jobId, max = 200 } = {}) {
+      const ref = collection(db, "auditLogs");
+      const snap = await getDocs(jobId ? query(ref, where("jobId", "==", jobId)) : query(ref, orderBy("at", "desc"), limit(max)));
+      return snap.docs.map((d) => { const x = d.data(); return { id: d.id, ...x, at: x.at?.toDate ? x.at.toDate().toISOString() : "" }; }).sort((a, b) => b.at.localeCompare(a.at));
+    },
     remove: (col, id) => deleteDoc(doc(db, col, id)),
   };
 }
@@ -164,6 +171,10 @@ function createDemoApi() {
       u.password = next; save();
     },
     list: (col) => later(db[col] || []),
+    async log(data) { const u = current(); (db.auditLogs ||= []).push({ id: crypto.randomUUID().slice(0, 12), ...data, uid: u?.uid || "demo", at: new Date().toISOString() }); save(); return later(); },
+    async logs({ jobId, max = 200 } = {}) {
+      return later((db.auditLogs || []).filter((x) => !jobId || x.jobId === jobId).sort((a, b) => b.at.localeCompare(a.at)).slice(0, max));
+    },
     subscribe(col, cb, onErr, opts) {
       const s = { col, cb, opts };
       subs.push(s);

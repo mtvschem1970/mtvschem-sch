@@ -137,13 +137,52 @@ function refreshView() {
   window.scrollTo(0, y);
 }
 view.addEventListener("focusout", () => { if (dirty) scheduleRefresh(); });
+/* ---------- บันทึกกิจกรรม (Audit log): เก็บว่าใครสร้าง/แก้/ลบงานอะไร — เขียนเพิ่มอย่างเดียว แอดมินเท่านั้นที่เปิดดูได้ */
+const AUDIT_FIELDS = {
+  title: "ชื่องาน/ลูกค้า", province: "จังหวัด", jobType: "ประเภทงาน", docNo: "เลขที่เอกสาร", status: "สถานะ", statusReason: "เหตุผล",
+  startDate: "วันที่ไป", endDate: "วันที่กลับ", departTime: "เวลานัดออกเดินทาง", headcount: "จำนวนคน", detail: "รายละเอียดงาน", employeeIds: "พนักงาน",
+  actualDays: "จำนวนวันจริง", actualHeadcount: "จำนวนคนจริง", workStart: "เริ่มงานจริง", workEnd: "จบงานจริง", issues: "ปัญหา/หมายเหตุ", estCost: "ค่าใช้จ่ายโดยประมาณ",
+  gpsLat: "พิกัด (ละติจูด)", gpsLng: "พิกัด (ลองจิจูด)", washCounts: "อุปกรณ์ที่ล้าง", photos: "รูปประกอบ", driveFolderUrl: "โฟลเดอร์รูป",
+};
+const AUDIT_SKIP = new Set(["updatedAt", "updatedBy", "createdAt", "createdBy", "reportedAt", "reportedBy"]);
+const AUDIT_ACTIONS = { create: "สร้างงาน", update: "แก้ไขแผนงาน", report: "บันทึก Report", delete: "ลบงาน", import: "นำเข้าข้อมูล", backup: "สำรองข้อมูล" };
+function auditVal(k, v) {
+  if (v == null || v === "") return "-";
+  if (k === "employeeIds") return (v || []).map(empName).join(", ") || "-";
+  if (k === "status") return STATUSES[v]?.label || String(v);
+  if (k === "photos") return PHOTO_PHASES.map((p) => `${p.label} ${(v[p.key] || []).length}`).join(" / ");
+  if (typeof v === "object") return JSON.stringify(v);
+  const t = String(v);
+  return t.length > 160 ? t.slice(0, 160) + "…" : t;
+}
+function auditDiff(before, data) {
+  const out = [];
+  for (const k of Object.keys(data)) {
+    if (AUDIT_SKIP.has(k)) continue;
+    const a = before ? before[k] : undefined, b = data[k];
+    if (JSON.stringify(a ?? null) === JSON.stringify(b ?? null) || ((a == null || a === "") && (b == null || b === ""))) continue;
+    out.push({ f: k, a: auditVal(k, a), b: auditVal(k, b) });
+  }
+  return out;
+}
+// เขียน log แบบไม่ให้กระทบการบันทึกหลัก (ถ้าเขียนไม่ได้ก็แค่เตือนในคอนโซล)
+async function audit(action, jobId, title, changes) {
+  try { await api.log({ action, jobId: jobId || "", title: title || "", user: state.user.name, role: state.user.role, changes: (changes || []).slice(0, 40) }); }
+  catch (e) { console.warn("audit log failed", e); }
+}
 async function saveJob(id, data) {
   let rid = id;
-  if (id) { await api.update("jobs", id, data); const j = findJob(id); if (j) Object.assign(j, data); }
-  else {
+  if (id) {
+    const j = findJob(id), before = j ? { ...j } : null;
+    await api.update("jobs", id, data);
+    if (j) Object.assign(j, data);
+    const ch = auditDiff(before, data);
+    if (ch.length) audit(data.reportedAt && !data.title ? "report" : "update", id, data.title || before?.title, ch);
+  } else {
     const item = await api.add("jobs", data);
     if (!findJob(item.id)) state.jobs.push(item);
     rid = item.id;
+    audit("create", rid, data.title, [{ f: "startDate", a: "-", b: `${data.startDate}${data.endDate && data.endDate !== data.startDate ? " ถึง " + data.endDate : ""}` }, { f: "employeeIds", a: "-", b: auditVal("employeeIds", data.employeeIds) }]);
   }
   // งานที่ลงวันที่เก่ากว่า 1 ปี จะไม่อยู่ในชุดที่โหลดตอนเปิดเว็บ → โหลดประวัติเก่าเพิ่มเพื่อให้ยังเห็นงานนี้
   if (!state.fullJobs && data.startDate && data.startDate < state.jobsCutoff) ensureFullJobs().catch(() => {});
@@ -254,6 +293,7 @@ const routes = [
   [/^#\/users$/, viewUsers, "users"],
   [/^#\/import$/, viewImport, "users", "full"],
   [/^#\/settings$/, viewSettings, "users"],
+  [/^#\/audit$/, viewAudit, "users"],
 ];
 function cleanup() {
   if (calendar) { calDate = calendar.getDate(); calendar.destroy(); calendar = null; }
@@ -473,10 +513,12 @@ function viewJobDetail(id) {
     </section>`;
   if (hasGps) showMap($("#map"), j.gpsLat, j.gpsLng, j.title);
   bindGallery(j);
+  if (can.admin()) bindAuditPanel(j);
   $("#delJob")?.addEventListener("click", async (e) => {
     if (!(await confirmBox(`ลบงาน “${j.title}” (${fmtRange(j.startDate, j.endDate)})? ลบแล้วกู้คืนไม่ได้`, "ลบงาน"))) return;
     await busy(e.target, async () => {
       await api.remove("jobs", id);
+      audit("delete", id, j.title, [{ f: "startDate", a: fmtRange(j.startDate, j.endDate), b: "ลบแล้ว" }]);
       state.jobs = state.jobs.filter((x) => x.id !== id);
       toast("ลบงานแล้ว"); location.hash = "#/jobs";
     });
@@ -1184,6 +1226,34 @@ function annForm(a) {
   });
 }
 
+/* ---------- ประวัติการแก้ไข (แอดมิน) */
+const auditRow = (x, withJob) => `<li class="audit-row">
+  <div><b>${esc(AUDIT_ACTIONS[x.action] || x.action)}</b> · ${esc(x.user || "-")} <span class="muted small">(${esc(ROLES[x.role] || x.role || "-")})</span> · <span class="muted small">${fmtStamp(x.at)}</span></div>
+  ${withJob ? `<div class="small">${x.jobId ? `<a href="#/job/${esc(x.jobId)}">${esc(x.title || "(ไม่มีชื่อ)")}</a>` : esc(x.title || "")}</div>` : ""}
+  ${(x.changes || []).map((c) => `<div class="small audit-ch"><span class="muted">${esc(AUDIT_FIELDS[c.f] || c.f)}:</span> ${esc(c.a)} <b>→</b> ${esc(c.b)}</div>`).join("")}
+</li>`;
+function bindAuditPanel(j) {
+  view.insertAdjacentHTML("beforeend", `<section class="panel"><h3>ประวัติการแก้ไข (เฉพาะแอดมิน)</h3>
+    <p class="muted small">สร้างโดย: ${esc(j.createdBy) || "-"}${j.createdAt ? " · " + fmtStamp(j.createdAt) : ""}<br>แก้ไขล่าสุดโดย: ${esc(j.updatedBy || j.reportedBy) || "-"}${j.updatedAt || j.reportedAt ? " · " + fmtStamp(j.updatedAt || j.reportedAt) : ""}</p>
+    <button type="button" class="btn sm" id="showAudit">ดูประวัติทั้งหมดของงานนี้</button><ul class="audit-list" id="auditList"></ul></section>`);
+  $("#showAudit").onclick = async (ev) => {
+    ev.target.disabled = true; ev.target.textContent = "กำลังโหลด…";
+    try {
+      const rows = await api.logs({ jobId: j.id });
+      $("#auditList").innerHTML = rows.length ? rows.map((x) => auditRow(x, false)).join("") : `<li class="muted small">ยังไม่มีบันทึก (ระบบเริ่มเก็บประวัติตั้งแต่เปิดใช้ฟีเจอร์นี้)</li>`;
+      ev.target.hidden = true;
+    } catch (e) { ev.target.disabled = false; ev.target.textContent = "ดูประวัติทั้งหมดของงานนี้"; toast("โหลดประวัติไม่สำเร็จ: " + (e.code || e.message), "error"); }
+  };
+}
+async function viewAudit() {
+  if (!can.admin()) return denied();
+  view.innerHTML = `<a class="back" href="#/users">← กลับ</a><div class="page-head"><h1>บันทึกกิจกรรม</h1></div><p class="muted small">แสดง 200 รายการล่าสุด ว่าใครสร้าง/แก้/ลบงานอะไร (เฉพาะแอดมินเห็น)</p><div class="panel"><ul class="audit-list" id="auditAll"><li class="muted">กำลังโหลด…</li></ul></div>`;
+  try {
+    const rows = await api.logs({ max: 200 });
+    $("#auditAll").innerHTML = rows.length ? rows.map((x) => auditRow(x, true)).join("") : `<li class="muted">ยังไม่มีบันทึก</li>`;
+  } catch (e) { $("#auditAll").innerHTML = `<li style="color:var(--bad)">โหลดไม่สำเร็จ (${esc(e.code || e.message)}) — ตรวจว่าเผยแพร่ Firestore Rules ล่าสุดแล้ว</li>`; }
+}
+
 /* ================================================================ 5) พนักงาน */
 let empQ = "", showInactive = false, empRank = false;
 // เลเวล: จำนวนวันที่ออกงานจริง (งานที่จบแล้ว) → เลเวล พร้อมความคืบหน้าไปเลเวลถัดไป
@@ -1470,7 +1540,7 @@ async function viewUsers() {
   users.sort((a, b) => (a.username || "").localeCompare(b.username || ""));
   const empName = (id) => findEmp(id)?.name || "";
   view.innerHTML = `
-    <div class="page-head"><h1>ผู้ใช้งานระบบ</h1><div><a class="btn" href="#/settings">ตั้งค่ารายการ</a> <a class="btn" href="#/import">นำเข้าข้อมูลเก่า</a> <button class="btn primary" id="uAdd">+ เพิ่มผู้ใช้</button></div></div>
+    <div class="page-head"><h1>ผู้ใช้งานระบบ</h1><div><a class="btn" href="#/settings">ตั้งค่ารายการ</a> <a class="btn" href="#/audit">บันทึกกิจกรรม</a> <button type="button" class="btn" id="backupBtn">สำรองข้อมูล</button> <a class="btn" href="#/import">นำเข้าข้อมูลเก่า</a> <button class="btn primary" id="uAdd">+ เพิ่มผู้ใช้</button></div></div>
     <div class="panel">
       ${users.map((u) => `
         <div class="emp-row" style="justify-content:space-between;gap:10px;flex-wrap:wrap">
@@ -1480,6 +1550,28 @@ async function viewUsers() {
         </div>`).join("") || `<div class="empty">ยังไม่มีผู้ใช้</div>`}
     </div>
     <p class="muted" style="margin-top:10px">ลืมรหัสผ่าน: ตั้งรหัสใหม่ได้ที่ Firebase Console → Authentication → Users → เมนูสามจุดของผู้ใช้ → Reset password</p>`;
+  // สำรองข้อมูลทั้งระบบเป็นไฟล์ JSON ลงเครื่อง (ไม่มีรหัสผ่าน — รหัสผ่านอยู่ที่ระบบล็อกอินของ Firebase ไม่ได้อยู่ในข้อมูลนี้)
+  $("#backupBtn").onclick = (ev) => busy(ev.target, async () => {
+    toast("กำลังรวบรวมข้อมูล…");
+    await ensureFullJobs();
+    let logs = [];
+    try { logs = await api.logs({ max: 1000 }); } catch (e) { console.warn("backup: logs skipped", e); }
+    const data = {
+      app: "mtvschem-sch", version: 1, exportedAt: new Date().toISOString(), exportedBy: state.user.name,
+      counts: { jobs: state.jobs.length, employees: state.employees.length, announcements: state.announcements.length, users: users.length, auditLogs: logs.length },
+      jobs: state.jobs, employees: state.employees, announcements: state.announcements,
+      settings: [state.settings, state.xpBase].filter(Boolean),
+      users: users.map(({ password, ...u }) => u), auditLogs: logs,
+    };
+    const d = new Date(), pad2 = (n) => String(n).padStart(2, "0");
+    const name = `mtvschem-backup-${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}-${pad2(d.getHours())}${pad2(d.getMinutes())}.json`;
+    const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 1)], { type: "application/json" }));
+    const a = Object.assign(document.createElement("a"), { href: url, download: name });
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+    audit("backup", "", `สำรองข้อมูล ${data.counts.jobs} งาน / ${data.counts.employees} พนักงาน`, []);
+    toast(`สำรองข้อมูลแล้ว: ${name}`);
+  });
   const roleOpts = (sel) => Object.entries(ROLES).map(([k, v]) => opt(k, v, sel)).join("");
   const empOpts = (sel) => `<option value="">— ไม่ผูกกับพนักงาน —</option>` + activeEmps().map((e) => opt(e.id, e.name, sel)).join("");
   function form(u) {
@@ -1580,6 +1672,7 @@ function viewImport() {
           const { employees, ...rest } = j;
           await api.add("jobs", { ...rest, employeeIds: [...new Set((employees || []).map((nm) => have.get(nameKey(nm))).filter(Boolean))], createdAt: stamp, createdBy: "นำเข้าจาก Excel" });
         });
+        audit("import", "", `นำเข้า ${newJobs.length} งาน / ${newEmps.length} พนักงาน`, []);
         prog.innerHTML = `<b style="color:var(--ok)">นำเข้าเสร็จแล้ว</b> เพิ่มพนักงาน ${newEmps.length} คน และงาน ${newJobs.length} รายการ · <a href="#/jobs">ดูข้อมูลรวม</a>`;
       } catch (ex) {
         console.error(ex);

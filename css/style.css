@@ -425,3 +425,9 @@ html[data-theme="dark"] .leaflet-tile { filter: brightness(.75) contrast(1.1) sa
 .wash-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: .5rem .8rem; margin-top: .3rem; }
 .wash-item { display: flex; align-items: center; justify-content: space-between; gap: .5rem; font-weight: 500; }
 .wash-item input { width: 5.5rem; flex: none; text-align: right; }
+
+/* บันทึกกิจกรรม */
+.audit-list { list-style: none; margin: .6rem 0 0; padding: 0; }
+.audit-row { padding: .6rem 0; border-bottom: 1px solid var(--line); }
+.audit-row:last-child { border-bottom: 0; }
+.audit-ch { margin-top: .15rem; word-break: break-word; }
