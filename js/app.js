@@ -1,6 +1,6 @@
 ﻿import { api, MODE } from "./data.js";
 import { DRIVE_UPLOAD_URL } from "./config.js";
-import { PROVINCES, JOB_TYPES, LEGACY_JOB_TYPES, typeColor, STATUSES, TEAMS, ROLES, COURSES, TRAINING_STATUS, DETAIL_SNIPPETS, LEVELS, XP_EXCLUDE_TYPES, DEFAULT_JOB_TYPES, DEFAULT_SNIPPETS, applySettings, PHOTO_PHASES, MAX_PHOTOS, WASH_ITEMS, DEFAULT_WASH_ITEMS } from "./constants.js";
+import { PROVINCES, JOB_TYPES, LEGACY_JOB_TYPES, typeColor, typeEmoji, STATUSES, TEAMS, ROLES, COURSES, TRAINING_STATUS, DETAIL_SNIPPETS, LEVELS, XP_EXCLUDE_TYPES, DEFAULT_JOB_TYPES, DEFAULT_SNIPPETS, applySettings, PHOTO_PHASES, MAX_PHOTOS, WASH_ITEMS, DEFAULT_WASH_ITEMS } from "./constants.js";
 
 /* ================================================================ helpers */
 const $ = (s, el = document) => el.querySelector(s);
@@ -334,7 +334,10 @@ const waitingDocNo = (j) => !(j.docNo || "").trim() && j.jobType !== "วัน�
 const noStaff = (j) => !(j.employeeIds || []).length && j.jobType !== "วันหยุด" && !["cancelled", "postponed"].includes(j.status);
 const docBadge = (j) => (waitingDocNo(j) ? `<span class="status docwait">รอหมายเลข</span>` : "") + (noStaff(j) ? `<span class="status nostaff">ยังไม่มีการลิสต์รายชื่อ</span>` : "");
 const statusBadge = (s) => { const st = STATUSES[s || "planned"]; return st ? `<span class="status" style="--c:${st.color}">${st.label}</span>` : ""; };
-const typeChip = (t) => (t ? `<span class="chip" style="--c:${typeColor(t)}">${esc(t)}</span>` : "");
+const typeChip = (t) => (t ? `<span class="chip" style="--c:${typeColor(t)}">${typeEmoji(t) ? esc(typeEmoji(t)) + " " : ""}${esc(t)}</span>` : "");
+// ชื่องานนำหน้าด้วยอีโมจิของประเภทงาน (แอดมินตั้งในหน้า ตั้งค่ารายการ — ไม่ตั้งก็ไม่แสดง)
+const tTitle = (j) => (typeEmoji(j.jobType) ? typeEmoji(j.jobType) + " " : "") + j.title;
+const firstGlyph = (v) => { v = String(v || "").trim(); if (!v) return ""; try { return [...new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(v)][0].segment; } catch { return Array.from(v).slice(0, 2).join(""); } };
 function showMap(el, lat, lng, label) {
   if (!window.L || lat == null || lng == null) return;
   map = L.map(el, { scrollWheelZoom: false }).setView([lat, lng], 14);
@@ -408,7 +411,7 @@ function jobCard(j) {
   const n = (j.employeeIds || []).length;
   return `<a class="job-card ${esc(j.status)}" href="#/job/${esc(j.id)}" style="--c:${typeColor(j.jobType)}">
     <div class="jc-date">${fmtRange(j.startDate, j.endDate)}${j.departTime ? ` · นัด ${esc(j.departTime)} น.` : ""}</div>
-    <div class="jc-title"><span>${esc(j.title)}</span>${j.status && j.status !== "planned" ? statusBadge(j.status) : ""}${docBadge(j)}</div>
+    <div class="jc-title"><span>${esc(tTitle(j))}</span>${j.status && j.status !== "planned" ? statusBadge(j.status) : ""}${docBadge(j)}</div>
     ${j.detail ? `<div class="jc-detail">${esc(j.detail)}</div>` : ""}
     <div class="jc-meta">${typeChip(j.jobType)}${j.province ? `<span>${esc(j.province)}</span>` : ""}${n ? `<span>${n} คน</span>` : ""}${j.reportedAt ? `<span>มี Report แล้ว</span>` : ""}</div>
   </a>`;
@@ -455,7 +458,7 @@ function viewCalendar() {
       const c = typeColor(j.jobType);
       const prefix = j.status === "cancelled" ? "[ยกเลิก] " : j.status === "postponed" ? "[เลื่อน] " : "";
       return {
-        id: j.id, title: prefix + j.title, start: j.startDate, end: addDays(j.endDate || j.startDate, 1), allDay: true,
+        id: j.id, title: prefix + tTitle(j), start: j.startDate, end: addDays(j.endDate || j.startDate, 1), allDay: true,
         backgroundColor: c, borderColor: c, classNames: ["ev-" + (j.status || "planned")],
       };
     }),
@@ -473,7 +476,7 @@ function viewJobDetail(id) {
   view.innerHTML = `
     <a class="back" href="#/jobs">← กลับ</a>
     <div class="page-head">
-      <div><h1>${esc(j.title)}</h1><div class="sub">${statusBadge(j.status)}${docBadge(j)}${typeChip(j.jobType)}</div></div>
+      <div><h1>${esc(tTitle(j))}</h1><div class="sub">${statusBadge(j.status)}${docBadge(j)}${typeChip(j.jobType)}</div></div>
       <div class="actions">
         <button class="btn" id="copyJob" title="คัดลอกรายละเอียดงาน เพื่อวางใน LINE">คัดลอกไปวางใน LINE</button>
         ${can.report(j) ? `<a class="btn primary" href="#/job/${esc(id)}/report">บันทึก Report</a>` : ""}
@@ -607,7 +610,7 @@ function openDatePicker({ start, end, from, excludeId, onPick }) {
     const jobs = others().filter((j) => j.startDate <= focus && (j.endDate || j.startDate) >= focus);
     $("#pickDay", c).innerHTML = `<div class="jf-label">งานที่มีในวันที่ ${dowDate(focus)}</div>` + (jobs.length
       ? jobs.map((j) => `<div class="pick-job"><span class="dot" style="background:${typeColor(j.jobType)}"></span>
-          <span><b>${esc(j.title)}</b> ${j.status && j.status !== "planned" ? statusBadge(j.status) : ""}<br>
+          <span><b>${esc(tTitle(j))}</b> ${j.status && j.status !== "planned" ? statusBadge(j.status) : ""}<br>
           <span class="muted small">${esc(j.jobType || "")} · ${(j.employeeIds || []).length} คน · ${fmtRange(j.startDate, j.endDate)}</span></span></div>`).join("")
       : `<div class="muted small">ยังไม่มีงานในวันนี้</div>`);
   }
@@ -625,7 +628,7 @@ function openDatePicker({ start, end, from, excludeId, onPick }) {
     dayMaxEvents: 2,
     events: (info, ok) => ok([
       ...others().map((j) => ({
-        title: (j.status === "cancelled" ? "[ยกเลิก] " : j.status === "postponed" ? "[เลื่อน] " : "") + j.title,
+        title: (j.status === "cancelled" ? "[ยกเลิก] " : j.status === "postponed" ? "[เลื่อน] " : "") + tTitle(j),
         start: j.startDate, end: addDays(j.endDate || j.startDate, 1), allDay: true,
         backgroundColor: typeColor(j.jobType), borderColor: typeColor(j.jobType),
         classNames: ["ev-" + (j.status || "planned")],
@@ -991,7 +994,7 @@ function viewReport(id) {
   const defEnd = j.workEnd || (j.endDate ? j.endDate + "T17:00" : "");
   view.innerHTML = `
     <a class="back" href="#/job/${esc(id)}">← กลับ</a>
-    <div class="page-head"><div><h1>Report: ${esc(j.title)}</h1><div class="sub muted">${fmtRange(j.startDate, j.endDate)}</div></div></div>
+    <div class="page-head"><div><h1>Report: ${esc(tTitle(j))}</h1><div class="sub muted">${fmtRange(j.startDate, j.endDate)}</div></div></div>
     <form id="repForm" class="panel form" novalidate>
       <label>สถานะงาน<select name="status">${Object.entries(STATUSES).map(([k, s]) => opt(k, s.label, j.status === "planned" || !j.status ? "done" : j.status)).join("")}</select></label>
       <label id="reasonWrap">เหตุผล (เลื่อน/ยกเลิก)<input name="statusReason" value="${esc(j.statusReason)}"></label>
@@ -1442,7 +1445,7 @@ function viewSettings() {
   let types = JOB_TYPES.map((t) => ({ ...t })), snips = [...DETAIL_SNIPPETS], wash = [...WASH_ITEMS];
   const LOCKED = new Set(XP_EXCLUDE_TYPES); // ชื่อที่ระบบใช้คำนวณเลเวล/วันหยุด — เปลี่ยนสีได้ แต่ลบ/เปลี่ยนชื่อไม่ได้
   const sync = () => {
-    $$("[data-ti]").forEach((r) => { const t = types[+r.dataset.ti]; t.name = $("[data-tn]", r).value; t.color = $("[data-tc]", r).value; });
+    $$("[data-ti]").forEach((r) => { const t = types[+r.dataset.ti]; t.name = $("[data-tn]", r).value; t.color = $("[data-tc]", r).value; t.emoji = firstGlyph($("[data-te]", r).value); });
     $$("[data-si]").forEach((r) => { snips[+r.dataset.si] = $("input", r).value; });
     $$("[data-wi]").forEach((r) => { wash[+r.dataset.wi] = $("input", r).value; });
   };
@@ -1453,9 +1456,10 @@ function viewSettings() {
       <div class="page-head"><h1>ตั้งค่ารายการ</h1><button class="btn primary" id="setSave">บันทึก</button></div>
       <div class="panel">
         <h2 style="margin-top:0">ประเภทงาน</h2>
-        <p class="muted small">ใช้ในหน้ากรอกแผนงาน สีบนปฏิทิน และตัวกรอง · ถ้าลบหรือเปลี่ยนชื่อประเภท งานเก่าที่ใช้ชื่อเดิมจะยังแสดงและกรองได้ตามปกติ</p>
+        <p class="muted small">ช่องกลาง = อีโมจิที่จะแสดงหน้าชื่องานประเภทนั้น (วางอีโมจิจากที่ไหนก็ได้ จะเว้นว่างก็ได้) · ใช้ในหน้ากรอกแผนงาน สีบนปฏิทิน และตัวกรอง · ถ้าลบหรือเปลี่ยนชื่อประเภท งานเก่าที่ใช้ชื่อเดิมจะยังแสดงและกรองได้ตามปกติ</p>
         ${types.map((t, i) => `<div class="set-row" data-ti="${i}">
           <input type="color" data-tc value="${esc(t.color)}" aria-label="สี">
+          <input type="text" data-te class="emoji-in" value="${esc(t.emoji || "")}" placeholder="🙂" title="อีโมจิหน้าชื่องาน (ไม่ใส่ก็ได้)" aria-label="อีโมจิ">
           <input type="text" data-tn value="${esc(t.name)}" ${LOCKED.has(t.name) ? "readonly" : ""} placeholder="ชื่อประเภทงาน">
           <button type="button" class="btn sm" data-act="tup" data-i="${i}" aria-label="เลื่อนขึ้น">↑</button>
           <button type="button" class="btn sm" data-act="tdown" data-i="${i}" aria-label="เลื่อนลง">↓</button>
@@ -1499,7 +1503,7 @@ function viewSettings() {
       else if (a === "wup") move(wash, i, -1); else if (a === "wdown") move(wash, i, 1); else if (a === "wdel") wash.splice(i, 1);
       draw();
     }));
-    $("#tAdd").onclick = () => { sync(); types.push({ name: "", color: "#475569" }); draw(); $$("[data-tn]").pop().focus(); };
+    $("#tAdd").onclick = () => { sync(); types.push({ name: "", color: "#475569", emoji: "" }); draw(); $$("[data-tn]").pop().focus(); };
     $("#wAdd").onclick = () => { sync(); wash.push(""); draw(); $$("[data-wi] input").pop().focus(); };
     $("#sAdd").onclick = () => { sync(); snips.push(""); draw(); $$("[data-si] input").pop().focus(); };
     $("#rebaseBtn").onclick = async (ev) => {
@@ -1516,12 +1520,12 @@ function viewSettings() {
   }
   async function save(btn) {
     sync();
-    const ty = types.map((t) => ({ name: t.name.trim(), color: t.color })), sn = snips.map((x) => x.trim()).filter(Boolean), wn = [...new Set(wash.map((x) => x.trim()).filter(Boolean))];
+    const ty = types.map((t) => ({ name: t.name.trim(), color: t.color, emoji: t.emoji || "" })), sn = snips.map((x) => x.trim()).filter(Boolean), wn = [...new Set(wash.map((x) => x.trim()).filter(Boolean))];
     if (!ty.length || ty.some((t) => !t.name)) return toast("ชื่อประเภทงานห้ามว่าง", "error");
     if (new Set(ty.map((t) => t.name)).size !== ty.length) return toast("มีชื่อประเภทงานซ้ำกัน", "error");
     const names = new Set(ty.map((t) => t.name));
     // ประเภทเดิมที่ถูกลบ/เปลี่ยนชื่อ → เก็บเป็นประเภทเก่า เพื่อให้งานเก่ายังมีสีและกรองได้
-    const legacy = [...LEGACY_JOB_TYPES, ...JOB_TYPES].filter((t) => !names.has(t.name)).map((t) => ({ name: t.name, color: t.color }));
+    const legacy = [...LEGACY_JOB_TYPES, ...JOB_TYPES].filter((t) => !names.has(t.name)).map((t) => ({ name: t.name, color: t.color, emoji: t.emoji || "" }));
     await busy(btn, async () => {
       const data = { jobTypes: ty, snippets: sn, washItems: wn, legacyTypes: legacy, updatedAt: new Date().toISOString(), updatedBy: state.user.name };
       await api.set("settings", "lists", data);

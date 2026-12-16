@@ -23,6 +23,7 @@ export const LEGACY_JOB_TYPES = [
   { name: "จ้าง", color: "#7a6a3a" },
   { name: "งานเจ้านาย", color: "#c26a1b" },
 ];
+export const typeEmoji = (name) => ([...JOB_TYPES, ...LEGACY_JOB_TYPES].find((t) => t.name === name) || {}).emoji || "";
 export const typeColor = (name) => ([...JOB_TYPES, ...LEGACY_JOB_TYPES].find((t) => t.name === name) || {}).color || "#475569";
 
 export const STATUSES = {
@@ -100,11 +101,11 @@ export const WASH_ITEMS = ["Condenser", "Coolgen", "Air Cooler", "Oil Cooler", "
 export const DEFAULT_WASH_ITEMS = [...WASH_ITEMS];
 export function applySettings(s) {
   const types = s && Array.isArray(s.jobTypes) && s.jobTypes.length ? s.jobTypes : DEFAULT_JOB_TYPES;
-  JOB_TYPES.splice(0, JOB_TYPES.length, ...types.map((t) => ({ name: String(t.name), color: t.color || "#475569" })));
+  JOB_TYPES.splice(0, JOB_TYPES.length, ...types.map((t) => ({ name: String(t.name), color: t.color || "#475569", emoji: String(t.emoji || "") })));
   const names = new Set(JOB_TYPES.map((t) => t.name));
   const legacy = [...DEFAULT_LEGACY_TYPES, ...((s && s.legacyTypes) || [])];
   const seen = new Set();
-  LEGACY_JOB_TYPES.splice(0, LEGACY_JOB_TYPES.length, ...legacy.filter((t) => t && t.name && !names.has(t.name) && !seen.has(t.name) && seen.add(t.name)).map((t) => ({ name: String(t.name), color: t.color || "#475569" })));
+  LEGACY_JOB_TYPES.splice(0, LEGACY_JOB_TYPES.length, ...legacy.filter((t) => t && t.name && !names.has(t.name) && !seen.has(t.name) && seen.add(t.name)).map((t) => ({ name: String(t.name), color: t.color || "#475569", emoji: String(t.emoji || "") })));
   const snips = s && Array.isArray(s.snippets) ? s.snippets : DEFAULT_SNIPPETS;
   DETAIL_SNIPPETS.splice(0, DETAIL_SNIPPETS.length, ...snips.map(String));
   const wash = s && Array.isArray(s.washItems) ? s.washItems : DEFAULT_WASH_ITEMS;
