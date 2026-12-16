@@ -504,7 +504,7 @@ function viewCalendar() {
     locale: "th",
     firstDay: 0,
     height: "auto",
-    dayMaxEvents: mobile ? 2 : 5, moreLinkClick: "popover", moreLinkText: (n) => `อีก +${n} รายการ`,
+    dayMaxEvents: mobile ? 4 : 5, moreLinkClick: "popover", moreLinkText: (n) => `อีก +${n} รายการ`,
     headerToolbar: mobile ? { left: "title", right: "dayGridMonth,listMonth prev,next" } : { left: "prev,next today", center: "title", right: "dayGridMonth,listMonth" },
     dayHeaderFormat: { weekday: "short" },
     buttonText: { today: "วันนี้", month: "เดือน", list: "รายการ" },
