@@ -161,7 +161,10 @@ legend { font-weight: 600; font-size: .9rem; padding: 0 .3rem; }
 .fc .fc-button-primary { background: var(--card); color: var(--text); border-color: var(--line); text-transform: none; }
 .fc .fc-button-primary:not(:disabled).fc-button-active, .fc .fc-button-primary:not(:disabled):active { background: var(--accent); border-color: var(--accent); color: #fff; }
 .fc .fc-button-primary:hover { background: var(--soft); color: var(--text); }
-.fc .fc-daygrid-event { border-radius: 3px; padding: 0 3px; font-weight: 500; cursor: pointer; }
+.fc .fc-daygrid-event { border-radius: 4px; padding: 0 3px; font-weight: 500; cursor: pointer; }
+.fc .fc-daygrid-event, .fc .fc-daygrid-event .fc-event-title, .fc .fc-daygrid-event .fc-event-main { color: #fff; }
+.fc .fc-daygrid-day-number, .fc .fc-col-header-cell-cushion { color: var(--text); text-decoration: none; }
+.fc .fc-day-other .fc-daygrid-day-number { opacity: .45; }
 .fc .ev-cancelled { opacity: .5; text-decoration: line-through; }
 .fc .ev-postponed { opacity: .7; }
 .fc .fc-day-today { background: var(--hi) !important; }
@@ -347,7 +350,23 @@ input.big { font-size: 1.1rem; padding: .8rem .9rem; }
   .filters #fq { grid-column: 1 / -1; }
   .form { grid-template-columns: 1fr; }
   .panel { padding: 1rem; }
-  .fc .fc-toolbar { flex-direction: column; gap: .5rem; }
+  .fc .fc-toolbar { flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .4rem; }
+  .fc .fc-toolbar-title { font-size: 1.05rem; font-weight: 700; }
+  .fc .fc-toolbar-chunk { display: flex; gap: .3rem; align-items: center; }
+  .fc .fc-button { padding: .3rem .55rem; font-size: .82rem; border-radius: 8px; margin: 0 !important; }
+  .fc .fc-button-group { gap: .3rem; }
+  .fc .fc-button-group > .fc-button { border-radius: 8px; }
+  .panel.cal-panel { padding: .5rem .15rem; margin-left: -.8rem; margin-right: -.8rem; border-radius: 0; border-left: 0; border-right: 0; }
+  .cal-panel .fc-toolbar { padding: 0 .6rem; }
+  .cal-panel .fc-col-header-cell-cushion { font-size: .78rem; padding: .35rem 0; }
+  .cal-panel .fc-daygrid-day-frame { min-height: 86px; }
+  .cal-panel .fc-daygrid-day-top { flex-direction: row; justify-content: flex-end; }
+  .cal-panel .fc-daygrid-day-number { font-size: .85rem; padding: .15rem .3rem; }
+  .cal-panel .fc-daygrid-event { font-size: .72rem; line-height: 1.35; margin: 1px 1px 0 !important; border-radius: 5px; padding: 1px 3px; }
+  .cal-panel .fc-daygrid-event .fc-event-title { font-weight: 600; }
+  .cal-panel .fc-daygrid-more-link { font-size: .7rem; font-weight: 600; color: var(--accent); padding: 0 .25rem; }
+  .cal-panel .fc-list-event td { padding: .55rem .6rem; }
+  .legend { font-size: .72rem; gap: .2rem .6rem; }
 }
 
 /* เลเวลพนักงาน */

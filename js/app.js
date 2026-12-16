@@ -493,19 +493,20 @@ function viewCalendar() {
   view.innerHTML = `
     <div class="page-head"><h1>รายละเอียดการทำงาน</h1>${can.edit() ? `<a class="btn primary" href="#/job/new">+ เพิ่มงาน</a>` : ""}</div>
     <div class="legend">${JOB_TYPES.map((t) => `<span><i style="background:${t.color}"></i>${esc(t.name)}</span>`).join("")}</div>
-    <div class="panel"><div id="cal"></div></div>`;
+    <div class="panel cal-panel"><div id="cal"></div></div>`;
   if (!window.FullCalendar) { $("#cal").innerHTML = `<div class="empty">โหลดปฏิทินไม่ได้ (ตรวจสอบอินเทอร์เน็ต)</div>`; return; }
   const mobile = innerWidth < 700;
   calendar = new FullCalendar.Calendar($("#cal"), {
-    initialView: mobile ? "listMonth" : "dayGridMonth",
+    initialView: "dayGridMonth",
     initialDate: calDate || undefined,
     // เลื่อนดูเดือนที่เก่ากว่า 1 ปี → โหลดงานเก่าเพิ่มแล้ววาดใหม่
     datesSet: (info) => { if (!state.fullJobs && info.startStr.slice(0, 10) < state.jobsCutoff) ensureFullJobs().then(scheduleRefresh).catch(() => {}); },
     locale: "th",
     firstDay: 0,
     height: "auto",
-    dayMaxEvents: 5,
-    headerToolbar: { left: "prev,next today", center: "title", right: "dayGridMonth,listMonth" },
+    dayMaxEvents: mobile ? 2 : 5, moreLinkClick: "popover", moreLinkText: (n) => `อีก +${n} รายการ`,
+    headerToolbar: mobile ? { left: "title", right: "dayGridMonth,listMonth prev,next" } : { left: "prev,next today", center: "title", right: "dayGridMonth,listMonth" },
+    dayHeaderFormat: { weekday: "short" },
     buttonText: { today: "วันนี้", month: "เดือน", list: "รายการ" },
     events: state.jobs.map((j) => {
       const c = typeColor(j.jobType);
