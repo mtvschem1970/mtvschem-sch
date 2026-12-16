@@ -145,7 +145,7 @@ const AUDIT_FIELDS = {
   gpsLat: "พิกัด (ละติจูด)", gpsLng: "พิกัด (ลองจิจูด)", washCounts: "อุปกรณ์ที่ล้าง", photos: "รูปประกอบ", driveFolderUrl: "โฟลเดอร์รูป",
 };
 const AUDIT_SKIP = new Set(["updatedAt", "updatedBy", "createdAt", "createdBy", "reportedAt", "reportedBy"]);
-const AUDIT_ACTIONS = { create: "สร้างงาน", update: "แก้ไขแผนงาน", report: "บันทึก Report", delete: "ลบงาน", import: "นำเข้าข้อมูล", backup: "สำรองข้อมูล" };
+const AUDIT_ACTIONS = { create: "สร้างงาน", update: "แก้ไขแผนงาน", report: "บันทึก Report", delete: "ลบงาน", import: "นำเข้าข้อมูล", backup: "สำรองข้อมูล", restore: "กู้คืนข้อมูล" };
 function auditVal(k, v) {
   if (v == null || v === "") return "-";
   if (k === "employeeIds") return (v || []).map(empName).join(", ") || "-";
@@ -1540,7 +1540,7 @@ async function viewUsers() {
   users.sort((a, b) => (a.username || "").localeCompare(b.username || ""));
   const empName = (id) => findEmp(id)?.name || "";
   view.innerHTML = `
-    <div class="page-head"><h1>ผู้ใช้งานระบบ</h1><div><a class="btn" href="#/settings">ตั้งค่ารายการ</a> <a class="btn" href="#/audit">บันทึกกิจกรรม</a> <button type="button" class="btn" id="backupBtn">สำรองข้อมูล</button> <a class="btn" href="#/import">นำเข้าข้อมูลเก่า</a> <button class="btn primary" id="uAdd">+ เพิ่มผู้ใช้</button></div></div>
+    <div class="page-head"><h1>ผู้ใช้งานระบบ</h1><div><a class="btn" href="#/settings">ตั้งค่ารายการ</a> <a class="btn" href="#/audit">บันทึกกิจกรรม</a> <button type="button" class="btn" id="backupBtn">สำรองข้อมูล</button> <button type="button" class="btn" id="restoreBtn">กู้คืนจากไฟล์</button><input type="file" id="restoreFile" accept=".json,application/json" hidden> <a class="btn" href="#/import">นำเข้าข้อมูลเก่า</a> <button class="btn primary" id="uAdd">+ เพิ่มผู้ใช้</button></div></div>
     <div class="panel">
       ${users.map((u) => `
         <div class="emp-row" style="justify-content:space-between;gap:10px;flex-wrap:wrap">
@@ -1551,27 +1551,76 @@ async function viewUsers() {
     </div>
     <p class="muted" style="margin-top:10px">ลืมรหัสผ่าน: ตั้งรหัสใหม่ได้ที่ Firebase Console → Authentication → Users → เมนูสามจุดของผู้ใช้ → Reset password</p>`;
   // สำรองข้อมูลทั้งระบบเป็นไฟล์ JSON ลงเครื่อง (ไม่มีรหัสผ่าน — รหัสผ่านอยู่ที่ระบบล็อกอินของ Firebase ไม่ได้อยู่ในข้อมูลนี้)
-  $("#backupBtn").onclick = (ev) => busy(ev.target, async () => {
-    toast("กำลังรวบรวมข้อมูล…");
+  const buildBackup = async () => {
     await ensureFullJobs();
     let logs = [];
     try { logs = await api.logs({ max: 1000 }); } catch (e) { console.warn("backup: logs skipped", e); }
-    const data = {
+    return {
       app: "mtvschem-sch", version: 1, exportedAt: new Date().toISOString(), exportedBy: state.user.name,
       counts: { jobs: state.jobs.length, employees: state.employees.length, announcements: state.announcements.length, users: users.length, auditLogs: logs.length },
       jobs: state.jobs, employees: state.employees, announcements: state.announcements,
       settings: [state.settings, state.xpBase].filter(Boolean),
       users: users.map(({ password, ...u }) => u), auditLogs: logs,
     };
+  };
+  const downloadJson = (data, prefix) => {
     const d = new Date(), pad2 = (n) => String(n).padStart(2, "0");
-    const name = `mtvschem-backup-${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}-${pad2(d.getHours())}${pad2(d.getMinutes())}.json`;
+    const name = `${prefix}-${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}-${pad2(d.getHours())}${pad2(d.getMinutes())}.json`;
     const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 1)], { type: "application/json" }));
     const a = Object.assign(document.createElement("a"), { href: url, download: name });
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 10000);
+    return name;
+  };
+  $("#backupBtn").onclick = (ev) => busy(ev.target, async () => {
+    toast("กำลังรวบรวมข้อมูล…");
+    const data = await buildBackup();
+    const name = downloadJson(data, "mtvschem-backup");
     audit("backup", "", `สำรองข้อมูล ${data.counts.jobs} งาน / ${data.counts.employees} พนักงาน`, []);
     toast(`สำรองข้อมูลแล้ว: ${name}`);
   });
+  // กู้คืนจากไฟล์สำรอง: เขียนเอกสารกลับตามไอดีเดิม (แก้ที่ถูกแก้ผิดกลับ + สร้างงานที่ถูกลบกลับมา) ไม่ลบข้อมูลที่ไม่อยู่ในไฟล์
+  $("#restoreBtn").onclick = () => $("#restoreFile").click();
+  $("#restoreFile").onchange = async (ev) => {
+    const file = ev.target.files[0]; ev.target.value = "";
+    if (!file) return;
+    let data;
+    try { data = JSON.parse(await file.text()); } catch { return toast("อ่านไฟล์ไม่ได้ (ต้องเป็นไฟล์ที่สำรองจากระบบนี้)", "error"); }
+    if (data?.app !== "mtvschem-sch" || !Array.isArray(data.jobs) || !Array.isArray(data.employees)) return toast("ไฟล์นี้ไม่ใช่ไฟล์สำรองของระบบนี้", "error");
+    const groups = [
+      ["jobs", "งาน", data.jobs, "jobs"], ["employees", "พนักงาน", data.employees, "employees"],
+      ["announcements", "ประกาศ", data.announcements || [], "announcements"], ["settings", "ตั้งค่ารายการ/ยอดเลเวล", data.settings || [], "settings"],
+    ];
+    const c = openModal(`<h2>กู้คืนจากไฟล์สำรอง</h2>
+      <p class="small muted">ไฟล์: ${esc(file.name)}<br>สำรองเมื่อ ${fmtStamp(data.exportedAt)} โดย ${esc(data.exportedBy || "-")}</p>
+      <p class="small">เลือกสิ่งที่จะกู้คืน:</p>
+      ${groups.map(([k, label, arr]) => `<label class="chk" style="display:block;margin:.3rem 0"><input type="checkbox" data-g="${k}" ${arr.length ? "checked" : "disabled"}> ${label} (${arr.length} รายการ)</label>`).join("")}
+      <p class="small" style="color:var(--bad)">รายการที่มีไอดีตรงกัน จะถูกเขียนทับด้วยค่าในไฟล์ · งานที่ถูกลบไปจะถูกสร้างกลับมา · รายการที่ไม่อยู่ในไฟล์จะไม่ถูกลบ · ไม่กู้คืนรายชื่อผู้ใช้/รหัสผ่านและบันทึกกิจกรรม<br>ก่อนกู้คืน ระบบจะดาวน์โหลดไฟล์สำรองของข้อมูลปัจจุบันให้ก่อนอัตโนมัติ</p>
+      <p id="restoreProg" class="small muted"></p>
+      <div class="form-actions"><button class="btn ghost" data-x>ยกเลิก</button><button class="btn primary" data-ok>กู้คืนเลย</button></div>`);
+    $("[data-x]", c).onclick = closeModal;
+    $("[data-ok]", c).onclick = async (e2) => {
+      const picked = groups.filter(([k]) => $(`[data-g=${k}]`, c)?.checked);
+      if (!picked.length) return toast("ยังไม่ได้เลือกรายการ", "error");
+      const total = picked.reduce((n, g) => n + g[2].length, 0);
+      if (!(await confirmBox(`กู้คืน ${total} รายการจากไฟล์นี้? ข้อมูลที่ไอดีตรงกันจะถูกเขียนทับ`, "กู้คืน"))) return;
+      e2.target.disabled = true;
+      const prog = $("#restoreProg");
+      try {
+        prog.textContent = "กำลังสำรองข้อมูลปัจจุบันก่อนกู้คืน…";
+        downloadJson(await buildBackup(), "mtvschem-before-restore");
+        let n = 0;
+        for (const [, label, arr, col] of picked) {
+          for (let i = 0; i < arr.length; i += 8) {
+            await Promise.all(arr.slice(i, i + 8).map(async ({ id, ...rest }) => { if (id) await api.set(col, id, rest); n++; }));
+            prog.textContent = `กำลังกู้คืน${label}… ${n}/${total}`;
+          }
+        }
+        audit("restore", "", `กู้คืนจากไฟล์ ${file.name}: ${picked.map(([, l, a]) => `${l} ${a.length}`).join(", ")}`, []);
+        closeModal(); toast(`กู้คืนแล้ว ${n} รายการ`);
+      } catch (ex) { console.error(ex); prog.textContent = "กู้คืนไม่สำเร็จ: " + (ex.code || ex.message) + " (ข้อมูลบางส่วนอาจถูกเขียนไปแล้ว ลองกดใหม่ได้ ใช้ไฟล์เดิม)"; e2.target.disabled = false; }
+    };
+  };
   const roleOpts = (sel) => Object.entries(ROLES).map(([k, v]) => opt(k, v, sel)).join("");
   const empOpts = (sel) => `<option value="">— ไม่ผูกกับพนักงาน —</option>` + activeEmps().map((e) => opt(e.id, e.name, sel)).join("");
   function form(u) {
