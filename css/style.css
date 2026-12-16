@@ -461,3 +461,6 @@ html[data-theme="dark"] .leaflet-tile { filter: brightness(.75) contrast(1.1) sa
 .wu-row input { width: 7rem; text-align: right; }
 .wu-chem { display: grid; grid-template-columns: 1fr 6rem auto; gap: .4rem; }
 .wu-chem input[type=number] { text-align: right; }
+.wu-note { display: grid; gap: .25rem; font-weight: 500; }
+.wu-note textarea { width: 100%; }
+.wu-ph { margin-top: .4rem; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); }

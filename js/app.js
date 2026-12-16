@@ -571,7 +571,7 @@ function viewJobDetail(id) {
         const water = ks.reduce((n, k) => n + (Number(wu[k]?.water) || 0), 0), tot = {};
         ks.forEach((k) => (wu[k]?.chems || []).forEach((c) => { if (c.name && Number(c.l) > 0) tot[c.name] = (tot[c.name] || 0) + Number(c.l); }));
         const sum = [water > 0 ? `น้ำรวม ${fmtNum(water)} ลิตร` : "", ...Object.entries(tot).map(([n, l]) => `${esc(n)} รวม ${fmtNum(l)} ลิตร`)].filter(Boolean).join(" · ");
-        return `<h3>สรุปอุปกรณ์ที่ล้าง <span class="muted">(รวม ${ks.reduce((n, k) => n + Number(wc[k]), 0)} ตัว)</span></h3><dl class="grid-dl">${ks.map((k) => `<div><dt>${esc(k)}</dt><dd>${Number(wc[k])} ตัว${use(k) ? `<div class="muted small">${use(k)}</div>` : ""}</dd></div>`).join("")}</dl>${sum ? `<p class="small"><b>รวมทั้งงาน:</b> ${sum}</p>` : ""}`;
+        return `<h3>สรุปอุปกรณ์ที่ล้าง <span class="muted">(รวม ${ks.reduce((n, k) => n + Number(wc[k]), 0)} ตัว)</span></h3><dl class="grid-dl">${ks.map((k) => `<div><dt>${esc(k)}</dt><dd>${Number(wc[k])} ตัว${use(k) ? `<div class="muted small">${use(k)}</div>` : ""}${wu[k]?.note ? `<div class="small pre" style="margin-top:.25rem">📝 ${esc(wu[k].note)}</div>` : ""}${(wu[k]?.photos || []).length ? `<div class="ph-grid wu-ph">${wu[k].photos.map((x, i) => `<figure class="ph-fig"><button type="button" class="ph-img" data-wopen="${i}" data-wk="${esc(k)}"><img loading="lazy" referrerpolicy="no-referrer" src="${esc(driveThumb(x.id, 300))}" alt=""></button>${x.cap ? `<figcaption>${esc(x.cap)}</figcaption>` : ""}</figure>`).join("")}</div>` : ""}</dd></div>`).join("")}</dl>${sum ? `<p class="small"><b>รวมทั้งงาน:</b> ${sum}</p>` : ""}`;
       })()}
       ${photoGallery(j)}
       ${hasGps ? `<h3>พิกัด GPS <a class="small" target="_blank" rel="noopener" href="https://www.google.com/maps?q=${j.gpsLat},${j.gpsLng}">เปิดใน Google Maps ↗</a></h3><div id="map" class="map"></div>` : ""}
@@ -1097,18 +1097,28 @@ function viewReport(id) {
   });
   /* ---------- น้ำ/เคมีที่ใช้ล้างของอุปกรณ์แต่ละชนิด (เฉพาะชนิดที่กรอกจำนวนตัวแล้ว) */
   const wu = {};
-  Object.entries(j.washUse || {}).forEach(([k, u]) => (wu[k] = { water: u.water ?? "", chems: (u.chems || []).map((c) => ({ name: c.name || "", l: c.l ?? "" })) }));
+  Object.entries(j.washUse || {}).forEach(([k, u]) => (wu[k] = { water: u.water ?? "", note: u.note || "", chems: (u.chems || []).map((c) => ({ name: c.name || "", l: c.l ?? "" })) }));
   const wuRead = () => $$("[data-wu]", f).forEach((el) => {
-    const [k, kind, i] = [el.dataset.wu, el.dataset.k, +el.dataset.i], u = (wu[k] = wu[k] || { water: "", chems: [] });
-    if (kind === "water") u.water = el.value; else if (u.chems[i]) u.chems[i][kind === "cn" ? "name" : "l"] = el.value;
+    const [k, kind, i] = [el.dataset.wu, el.dataset.k, +el.dataset.i], u = (wu[k] = wu[k] || { water: "", note: "", chems: [] });
+    if (kind === "water") u.water = el.value; else if (kind === "note") u.note = el.value; else if (u.chems[i]) u.chems[i][kind === "cn" ? "name" : "l"] = el.value;
   });
   function drawWu() {
     wuRead();
     const ks = $$("[data-wash]", f).filter((i) => Number(i.value) > 0).map((i) => i.dataset.wash);
-    $("#washUse").innerHTML = ks.map((k) => { const u = (wu[k] = wu[k] || { water: "", chems: [] }); return `<div class="wu-box"><b>${esc(k)}</b>
+    $("#washUse").innerHTML = ks.map((k) => { const u = (wu[k] = wu[k] || { water: "", note: "", chems: [] }), pk = "w:" + k; photos[pk] = photos[pk] || ((j.washUse?.[k]?.photos) || []).map((x) => ({ id: x.id, cap: x.cap || "" })); const pl = photos[pk]; return `<div class="wu-box"><b>${esc(k)}</b>
       <label class="wu-row">น้ำที่ใช้ (ลิตร)<input type="number" min="0" step="any" inputmode="decimal" data-wu="${esc(k)}" data-k="water" value="${esc(u.water)}" placeholder="0"></label>
       ${u.chems.map((c, i) => `<div class="wu-chem"><input type="text" list="chemList" placeholder="ชื่อเคมี" data-wu="${esc(k)}" data-k="cn" data-i="${i}" value="${esc(c.name)}"><input type="number" min="0" step="any" inputmode="decimal" placeholder="ลิตร" data-wu="${esc(k)}" data-k="cl" data-i="${i}" value="${esc(c.l)}"><button type="button" class="btn sm" data-wudel="${esc(k)}" data-i="${i}" aria-label="เอาเคมีออก">✕</button></div>`).join("")}
-      <button type="button" class="btn sm" data-wuadd="${esc(k)}">+ เพิ่มเคมี</button></div>`; }).join("");
+      <button type="button" class="btn sm" data-wuadd="${esc(k)}">+ เพิ่มเคมี</button>
+      <label class="wu-note">หมายเหตุ (เช่น อะไหล่/อุปกรณ์พิเศษที่ต้องเตรียม)<textarea rows="2" maxlength="600" data-wu="${esc(k)}" data-k="note" placeholder="ไม่บังคับ">${esc(u.note)}</textarea></label>
+      <div class="ph-sec" data-wphase="${esc(k)}"><div class="ph-title">รูปของ ${esc(k)} <span class="muted">(${pl.length}/${MAX_PHOTOS})</span></div>
+        <div class="ph-grid">${pl.map((x, i) => `<div class="ph-item ${x.busy ? "busy" : ""}"><div class="ph-img"><img referrerpolicy="no-referrer" src="${esc(x.local || driveThumb(x.id, 400))}" alt="">${x.busy ? `<span class="ph-spin">กำลังอัปโหลด…</span>` : ""}</div><button type="button" class="ph-del" data-del="${i}" aria-label="เอารูปออก">×</button><input type="text" data-cap="${i}" value="${esc(x.cap)}" placeholder="คำอธิบายรูป" maxlength="300"></div>`).join("")}
+          ${photoOn && pl.length < MAX_PHOTOS ? `<label class="ph-add">+ เพิ่มรูป<input type="file" accept="image/*" multiple hidden></label>` : ""}</div></div></div>`; }).join("");
+    $$("[data-wphase]", $("#washUse")).forEach((box) => {
+      const key = "w:" + box.dataset.wphase;
+      $("input[type=file]", box)?.addEventListener("change", (ev) => { addFiles(key, [...ev.target.files]); ev.target.value = ""; });
+      $$("[data-del]", box).forEach((b) => (b.onclick = () => removePhoto(key, +b.dataset.del)));
+      $$("[data-cap]", box).forEach((inp) => inp.addEventListener("input", () => { photos[key][+inp.dataset.cap].cap = inp.value; }));
+    });
   }
   f.addEventListener("input", (e) => { if (e.target.matches("[data-wash]")) drawWu(); });
   f.addEventListener("click", (e) => {
@@ -1118,7 +1128,6 @@ function viewReport(id) {
     if (a) wu[a.dataset.wuadd].chems.push({ name: "", l: "" }); else wu[d.dataset.wudel].chems.splice(+d.dataset.i, 1);
     drawWu();
   });
-  drawWu();
   /* ---------- รูปประกอบ: ย่อ/บีบอัดในเครื่อง แล้วอัปโหลดขึ้น Google Drive ทันทีที่เลือก */
   const photoOn = !!DRIVE_UPLOAD_URL && MODE === "firebase";
   const photos = {};
@@ -1148,12 +1157,12 @@ function viewReport(id) {
     });
   }
   function addFiles(key, files) {
-    const ph = PHOTO_PHASES.find((p) => p.key === key), room = MAX_PHOTOS - photos[key].length;
+    const ph = key.startsWith("w:") ? { file: "อุปกรณ์_" + key.slice(2) } : PHOTO_PHASES.find((p) => p.key === key), room = MAX_PHOTOS - photos[key].length;
     files = files.filter((f) => f.type.startsWith("image/") || /\.(jpe?g|png|webp|heic|heif)$/i.test(f.name));
-    if (files.length > room) toast(`เพิ่มได้สูงสุด ${MAX_PHOTOS} รูปต่อช่วง (รับเพิ่มได้อีก ${room} รูป)`, "error");
+    if (files.length > room) toast(`เพิ่มได้สูงสุด ${MAX_PHOTOS} รูปต่อรายการ (รับเพิ่มได้อีก ${room} รูป)`, "error");
     files.slice(0, Math.max(room, 0)).forEach((file) => {
       const item = { id: "", cap: "", local: URL.createObjectURL(file), busy: true, fresh: true };
-      photos[key].push(item); uploading++; drawPhotos();
+      photos[key].push(item); uploading++; redraw();
       chain = chain.then(async () => {
         try {
           const data = await compressImage(file);
@@ -1165,7 +1174,7 @@ function viewReport(id) {
           console.error(e);
           const i = photos[key].indexOf(item); if (i >= 0) photos[key].splice(i, 1);
           toast("อัปโหลดรูปไม่สำเร็จ: " + (e.message || e), "error");
-        } finally { item.busy = false; URL.revokeObjectURL(item.local); item.local = ""; uploading--; drawPhotos(); }
+        } finally { item.busy = false; URL.revokeObjectURL(item.local); item.local = ""; uploading--; redraw(); }
       });
     });
   }
@@ -1174,9 +1183,10 @@ function viewReport(id) {
     if (x.busy) x.gone = true;
     else if (x.fresh) driveCall({ action: "delete", id: x.id }).catch(() => {});
     else removedSaved.push(x.id);
-    drawPhotos();
+    redraw();
   }
-  drawPhotos();
+  const redraw = () => { drawPhotos(); drawWu(); };
+  redraw();
   f.addEventListener("submit", async (ev) => {
     ev.preventDefault();
     const lat = numOrNull(f.gpsLat.value.trim()), lng = numOrNull(f.gpsLng.value.trim());
@@ -1204,9 +1214,13 @@ function viewReport(id) {
     Object.keys(d.washCounts).forEach((k) => {
       const u = wu[k]; if (!u) return;
       const water = Number(u.water) || 0, chems = u.chems.map((c) => ({ name: c.name.trim(), l: Number(c.l) || 0 })).filter((c) => c.name && c.l > 0);
-      if (water > 0 || chems.length) d.washUse[k] = { water, chems };
+      const note = (u.note || "").trim(), ph = (photos["w:" + k] || []).filter((x) => x.id).map((x) => ({ id: x.id, cap: x.cap.trim() }));
+      if (water > 0 || chems.length || note || ph.length) d.washUse[k] = { water, chems, note, photos: ph };
     });
+    // รายการที่ถูกตั้งเป็น 0 ตัว: รูปที่ผูกไว้เอาออกจาก Drive ด้วย
+    Object.keys(photos).filter((pk) => pk.startsWith("w:") && !d.washCounts[pk.slice(2)]).forEach((pk) => photos[pk].filter((x) => x.id).forEach((x) => (x.fresh ? driveCall({ action: "delete", id: x.id }).catch(() => {}) : removedSaved.push(x.id))));
     if (photoOn || (j.photos && Object.keys(j.photos).length)) {
+      d.driveFolderUrl = folderUrl;
       d.photos = Object.fromEntries(PHOTO_PHASES.map((p) => [p.key, photos[p.key].filter((x) => x.id).map((x) => ({ id: x.id, cap: x.cap.trim() }))]));
       d.driveFolderUrl = folderUrl;
     }
@@ -1257,8 +1271,8 @@ function photoGallery(j) {
       <div class="ph-grid">${ph[p.key].map((x, i) => `<figure class="ph-fig"><button type="button" class="ph-img" data-open="${p.key}:${i}"><img loading="lazy" referrerpolicy="no-referrer" src="${esc(driveThumb(x.id, 400))}" alt=""></button>${x.cap ? `<figcaption>${esc(x.cap)}</figcaption>` : ""}</figure>`).join("")}</div>` : "").join("");
 }
 function bindGallery(j) {
-  $$("[data-open]").forEach((b) => (b.onclick = () => {
-    const [k, i] = b.dataset.open.split(":"), x = ((j.photos || {})[k] || [])[+i];
+  $$("[data-open], [data-wopen]").forEach((b) => (b.onclick = () => {
+    const x = b.dataset.wopen != null ? (((j.washUse || {})[b.dataset.wk] || {}).photos || [])[+b.dataset.wopen] : (((j.photos || {})[b.dataset.open.split(":")[0]] || [])[+b.dataset.open.split(":")[1]]);
     if (!x) return;
     const c = openModal(`<img class="ph-big" referrerpolicy="no-referrer" src="${esc(driveThumb(x.id, 1600))}" alt="">${x.cap ? `<p class="pre" style="margin-top:.6rem">${esc(x.cap)}</p>` : ""}
       <div class="form-actions"><a class="btn" target="_blank" rel="noopener" href="https://drive.google.com/file/d/${encodeURIComponent(x.id)}/view">เปิดใน Drive ↗</a><button class="btn primary" data-x>ปิด</button></div>`);
