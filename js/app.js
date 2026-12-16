@@ -127,7 +127,7 @@ function scheduleRefresh() { clearTimeout(refreshTimer); refreshTimer = setTimeo
 // วาดหน้าปัจจุบันใหม่เมื่อข้อมูลเปลี่ยน — แต่ไม่วาดทับตอนกำลังกรอกฟอร์ม/พิมพ์/เปิดหน้าต่างย่อย เพื่อไม่ให้ข้อมูลที่พิมพ์หาย
 function refreshView() {
   if (!state.user) return;
-  const h = location.hash || "#/jobs", ae = document.activeElement;
+  const h = location.hash || "#/calendar", ae = document.activeElement;
   const editing = /^#\/job\/new$|\/edit$|\/report$|^#\/employee\/new$|^#\/import$|^#\/settings$/.test(h);
   const typing = ae && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName) && view.contains(ae);
   if (editing || typing || !$("#modal").hidden) { dirty = !editing; return; }
@@ -344,7 +344,7 @@ function cleanup() {
 function route(opts) {
   if (!state.user) return;
   cleanup();
-  const h = location.hash || "#/jobs";
+  const h = location.hash || "#/calendar";
   for (const [re, fn, nav, need] of routes) {
     const m = h.match(re);
     if (m) {
@@ -354,7 +354,7 @@ function route(opts) {
       // หน้าที่ต้องใช้ประวัติงานทั้งหมด (หรือเปิดงานเก่าที่ยังไม่ได้โหลด) → โหลดงานเก่าก่อนค่อยวาดหน้า
       if (!state.fullJobs && (need === "full" || (need === "levels" && !levelsReady()) || (need === "job" && !findJob(decodeURIComponent(m[1]))))) {
         view.innerHTML = `<div class="panel empty">กำลังโหลดประวัติงานเก่า…</div>`;
-        ensureFullJobs().then(() => { maybeBuildXpBase(); if ((location.hash || "#/jobs") === h) route({ keep: true }); })
+        ensureFullJobs().then(() => { maybeBuildXpBase(); if ((location.hash || "#/calendar") === h) route({ keep: true }); })
           .catch((e) => { view.innerHTML = `<div class="panel empty">โหลดประวัติงานเก่าไม่สำเร็จ (${esc(e.code || e.message)})<br><a href="#/jobs">กลับหน้าหลัก</a></div>`; });
         return;
       }
@@ -363,10 +363,10 @@ function route(opts) {
       return;
     }
   }
-  location.hash = "#/jobs";
+  location.hash = "#/calendar";
 }
 window.addEventListener("hashchange", () => route());
-const notFound = () => (view.innerHTML = `<div class="panel empty">ไม่พบข้อมูล <br><a href="#/jobs">กลับหน้าหลัก</a></div>`);
+const notFound = () => (view.innerHTML = `<div class="panel empty">ไม่พบข้อมูล <br><a href="#/calendar">กลับหน้าหลัก</a></div>`);
 const denied = () => (view.innerHTML = `<div class="panel empty">บัญชีของคุณไม่มีสิทธิ์ใช้หน้านี้</div>`);
 
 /* ================================================================ shared bits */
