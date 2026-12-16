@@ -596,49 +596,39 @@ function recentJobsByTitle(excludeId) {
   return [...seen.values()];
 }
 
-// หน้าต่างเลือกวันที่ไป–กลับ: แสดงปฏิทินแผนงานปัจจุบัน แล้วแตะวันที่ไป → แตะวันที่กลับ
-function openDatePicker({ start, end, from, excludeId, onPick }) {
+// หน้าต่างเลือกวันที่ (ปฏิทินของระบบ แสดงแผนงานปัจจุบันประกอบ): จิ้มวันที่ครั้งเดียวก็ใช้ค่านั้นทันที ไม่ต้องกดตกลง
+//   mode "start"  = เลือกวันที่ไป (วันที่กลับคงเดิมถ้ายังไม่ก่อนวันไป ไม่งั้นเท่ากับวันไป)
+//   mode "end"    = เลือกวันที่กลับ (เลือกได้ตั้งแต่วันที่ไปเป็นต้นไป)
+//   mode "single" = เลือกวันเดียว (ใช้ในหน้าต่างอื่น เช่น โอนคน) — กำหนดช่วงที่เลือกได้ด้วย min / max
+// onPick(s, e) ถูกเรียกหลังปิดหน้าต่าง · onCancel ถูกเรียกเมื่อกดยกเลิก (ให้หน้าต่างที่เปิดมาแสดงกลับ)
+function openDatePicker({ mode = "start", start, end, min, max, title, excludeId, onPick, onCancel }) {
   if (!window.FullCalendar) return toast("โหลดปฏิทินไม่ได้ (ตรวจสอบอินเทอร์เน็ต)", "error");
-  let sel = { s: start || "", e: end || start || "" };
-  let step = from === "end" && start ? "end" : "start";
-  let focus = start || today();
-  const c = openModal(`<h2>เลือกวันที่ไป – กลับ</h2>
+  const sel = { s: start || "", e: end || start || "" };
+  let focus = (mode === "end" ? sel.e || sel.s : sel.s) || today();
+  if (min && focus < min) focus = min;
+  if (max && focus > max) focus = max;
+  const heading = title || (mode === "end" ? "เลือกวันที่กลับ" : mode === "single" ? "เลือกวันที่" : "เลือกวันที่ไป");
+  const c = openModal(`<h2>${esc(heading)}</h2>
     <div id="pickSum" class="summary"></div>
     <div id="pickCal" class="pick-cal"></div>
-    <div id="pickDay" class="pick-day"></div>
-    <div class="form-actions" style="margin-top:.9rem"><button type="button" class="btn ghost" data-x>ยกเลิก</button><button type="button" class="btn primary" id="pickOk">ตกลง</button></div>`);
+    <div class="form-actions" style="margin-top:.9rem"><button type="button" class="btn ghost" data-x>ยกเลิก</button>${mode === "end" && sel.s ? `<button type="button" class="btn" id="pickSame">ไป-กลับวันเดียว (${esc(shortDay(sel.s))})</button>` : ""}</div>`);
   $("#modalCard").classList.add("cal-modal");
 
   const others = () => state.jobs.filter((j) => j.id !== excludeId);
-  function renderSum() {
-    const el = $("#pickSum", c);
-    if (!sel.s) el.textContent = "แตะวันที่ไปทำงานบนปฏิทิน";
-    else if (step === "end") el.textContent = `ไป ${dowDate(sel.s)} · แตะวันที่กลับ (ถ้าไป-กลับวันเดียว กด ตกลง ได้เลย)`;
-    else {
-      const n = daysBetween(sel.s, sel.e);
-      el.textContent = n > 1 ? `${dowDate(sel.s)} → ${dowDate(sel.e)} · ${n} วัน (ค้าง ${n - 1} คืน)` : `${dowDate(sel.s)} · ไป-กลับวันเดียว`;
-    }
-  }
-  function renderDay() {
-    const jobs = others().filter((j) => j.startDate <= focus && (j.endDate || j.startDate) >= focus);
-    $("#pickDay", c).innerHTML = `<div class="jf-label">งานที่มีในวันที่ ${dowDate(focus)}</div>` + (jobs.length
-      ? jobs.map((j) => `<div class="pick-job"><span class="dot" style="background:${typeColor(j.jobType)}"></span>
-          <span><b>${esc(tTitle(j))}</b> ${j.status && j.status !== "planned" ? statusBadge(j.status) : ""}<br>
-          <span class="muted small">${esc(j.jobType || "")} · ${(j.employeeIds || []).length} คน · ${fmtRange(j.startDate, j.endDate)}</span></span></div>`).join("")
-      : `<div class="muted small">ยังไม่มีงานในวันนี้</div>`);
-  }
-  function pick(d) {
-    focus = d;
-    if (step === "start") { sel = { s: d, e: d }; step = "end"; }
-    else if (d < sel.s) sel = { s: d, e: d };
-    else { sel.e = d; step = "start"; }
-    pickCal.refetchEvents(); renderSum(); renderDay();
-  }
+  const done = (s, e) => { closeModal(); onPick(s, e); };
+  const el = $("#pickSum", c);
+  if (mode === "end") el.textContent = `ไป ${dowDate(sel.s)} · แตะวันที่กลับ`;
+  else if (mode === "single") el.textContent = sel.s ? `ตอนนี้เลือกไว้: ${dowDate(sel.s)} · แตะวันที่ต้องการ` : "แตะวันที่ต้องการ";
+  else el.textContent = sel.s ? `ตอนนี้: ไป ${dowDate(sel.s)} · แตะวันที่ไปใหม่` : "แตะวันที่ไปทำงาน";
 
+  const range = {};
+  if (mode === "single") { if (min) range.start = min; if (max) range.end = addDays(max, 1); }
+  if (mode === "end" && sel.s) range.start = sel.s;
   pickCal = new FullCalendar.Calendar($("#pickCal", c), {
     initialView: "dayGridMonth", initialDate: focus, locale: "th", height: "auto", firstDay: 0, fixedWeekCount: false,
     headerToolbar: { left: "prev,next", center: "title", right: "" },
-    dayMaxEvents: 2,
+    dayMaxEvents: 2, moreLinkClick: "popover",
+    validRange: Object.keys(range).length ? range : undefined,
     events: (info, ok) => ok([
       ...others().map((j) => ({
         title: (j.status === "cancelled" ? "[ยกเลิก] " : j.status === "postponed" ? "[เลื่อน] " : "") + tTitle(j),
@@ -648,18 +638,17 @@ function openDatePicker({ start, end, from, excludeId, onPick }) {
       })),
       ...(sel.s ? [{ start: sel.s, end: addDays(sel.e || sel.s, 1), allDay: true, display: "background", backgroundColor: "#1f3a5f", classNames: ["pick-sel"] }] : []),
     ]),
-    dateClick: (info) => pick(info.dateStr),
-    moreLinkClick: (info) => { pick(isoOf(info.date)); },
+    dateClick: (info) => {
+      const d = info.dateStr;
+      if (mode === "single") return done(d, d);
+      if (mode === "end") return done(sel.s || d, d);
+      return done(d, sel.e && sel.e >= d ? sel.e : d);
+    },
   });
   pickCal.render();
-  renderSum(); renderDay();
 
-  $("[data-x]", c).onclick = closeModal;
-  $("#pickOk", c).onclick = () => {
-    if (!sel.s) return toast("เลือกวันที่ไปทำงานก่อน", "error");
-    const s = sel.s, e = sel.e || sel.s;
-    closeModal(); onPick(s, e);
-  };
+  $("[data-x]", c).onclick = () => { closeModal(); if (onCancel) onCancel(); };
+  $("#pickSame", c)?.addEventListener("click", () => done(sel.s, sel.s));
 }
 
 function viewJobForm(id) {
@@ -786,10 +775,17 @@ function viewJobForm(id) {
   f.title.addEventListener("change", () => applyPrevious(f.title.value.trim(), false));
 
   // กดช่องวันที่ → เปิดปฏิทินแผนงานให้จิ้มเลือกวันไป-กลับ
-  $$("[data-pick]", f).forEach((b) => (b.onclick = () => openDatePicker({
-    start: f.startDate.value, end: f.endDate.value, from: b.dataset.pick, excludeId: id,
-    onPick: (s, e) => { f.startDate.value = s; f.endDate.value = e; refresh(); },
-  })));
+  $$("[data-pick]", f).forEach((b) => (b.onclick = () => {
+    const mode = b.dataset.pick, hadStart = !!f.startDate.value;
+    openDatePicker({
+      mode, start: f.startDate.value, end: f.endDate.value, excludeId: id,
+      onPick: (s, e) => {
+        f.startDate.value = s; f.endDate.value = e; refresh();
+        // งานใหม่ที่เพิ่งเลือกวันที่ไป → เปิดให้เลือกวันที่กลับต่อเลย (ถ้าไป-กลับวันเดียวกด "ไป-กลับวันเดียว")
+        if (mode === "start" && !hadStart) setTimeout(() => $('[data-pick="end"]', f).click(), 0);
+      },
+    });
+  }));
 
   /* ---------- จังหวัด: กดปุ่ม → หน้าต่างย่อยให้เลือก */
   $("#provBtn").onclick = () => {
@@ -1253,54 +1249,67 @@ function bindTransferPanel(j) {
     ${can.edit() ? `<button type="button" class="btn" id="trBtn">โอนคนไปงานอื่น</button>` : ""}</section>`);
   $("#trBtn")?.addEventListener("click", () => openTransfer(j));
 }
-function openTransfer(j) {
+function openTransfer(j, st) {
   const jEnd = j.endDate || j.startDate;
   const members = (j.employeeIds || []).filter((eid) => empSpan(j, eid));
   if (!members.length) return toast("งานนี้ไม่มีพนักงานให้โอน", "error");
-  const t0 = today(), def = t0 > j.startDate && t0 <= jEnd ? t0 : jEnd > j.startDate ? addDays(j.startDate, 1) : j.startDate;
+  if (!st) {
+    const t0 = today();
+    st = { eids: [], date: t0 > j.startDate && t0 <= jEnd ? t0 : jEnd > j.startDate ? addDays(j.startDate, 1) : j.startDate, mode: "new", title: "", type: j.jobType, end: jEnd, q: "", sel: "" };
+  }
   const cands = state.jobs.filter((x) => x.id !== j.id && x.jobType !== "วันหยุด" && !["cancelled", "postponed"].includes(x.status) && (x.endDate || x.startDate) >= j.startDate)
     .sort((a, b) => a.startDate.localeCompare(b.startDate));
   const c = openModal(`<h2>โอนคนไปงานอื่น</h2>
     <p class="small muted">จากงาน: <b>${esc(j.title)}</b> (${fmtRange(j.startDate, j.endDate)})</p>
     <div class="jf-label">1) เลือกคนที่จะโอน</div>
-    ${members.map((eid) => `<label class="chk" style="display:block;margin:.25rem 0"><input type="checkbox" data-e="${esc(eid)}"> ${esc(empName(eid))}${spanNote(j, eid)}</label>`).join("")}
-    <div class="jf-label" style="margin-top:.7rem">2) วันที่เริ่มไปงานใหม่ (คนที่เลือกจะอยู่งานนี้ถึงวันก่อนหน้านั้น)</div>
-    <input type="date" id="trDate" value="${esc(def)}" min="${esc(j.startDate)}" max="${esc(jEnd)}">
+    ${members.map((eid) => `<label class="chk" style="display:block;margin:.25rem 0"><input type="checkbox" data-e="${esc(eid)}" ${st.eids.includes(eid) ? "checked" : ""}> ${esc(empName(eid))}${spanNote(j, eid)}</label>`).join("")}
+    <div class="jf-label" style="margin-top:.7rem">2) วันที่เริ่มไปงานใหม่ <span class="muted small">(คนที่เลือกจะอยู่งานนี้ถึงวันก่อนหน้านั้น)</span></div>
+    <button type="button" class="datebtn" id="trDateBtn">${esc(dowDate(st.date))}</button>
     <div class="jf-label" style="margin-top:.7rem">3) ไปงานไหน</div>
-    <label class="chk"><input type="radio" name="trMode" value="new" checked> สร้างงานใหม่ (งานด่วน/แทรก)</label>
-    <div id="trNew" style="margin:.4rem 0 .6rem 1.4rem">
-      <input type="text" id="trTitle" placeholder="ชื่อลูกค้า / ชื่องานใหม่" style="width:100%;margin-bottom:.4rem">
-      <select id="trType" style="width:100%;margin-bottom:.4rem">${JOB_TYPES.map((t) => `<option value="${esc(t.name)}" ${t.name === j.jobType ? "selected" : ""}>${typeEmoji(t.name) ? esc(typeEmoji(t.name)) + " " : ""}${esc(t.name)}</option>`).join("")}</select>
-      <label class="small">วันที่จบงานใหม่ <input type="date" id="trEnd" value="${esc(jEnd)}"></label>
+    <label class="chk"><input type="radio" name="trMode" value="new" ${st.mode === "new" ? "checked" : ""}> สร้างงานใหม่ (งานด่วน/แทรก)</label>
+    <div id="trNew" style="margin:.4rem 0 .6rem 1.4rem" ${st.mode === "new" ? "" : "hidden"}>
+      <input type="text" id="trTitle" placeholder="ชื่อลูกค้า / ชื่องานใหม่" value="${esc(st.title)}" style="width:100%;margin-bottom:.4rem">
+      <select id="trType" style="width:100%;margin-bottom:.4rem">${JOB_TYPES.map((t) => `<option value="${esc(t.name)}" ${t.name === st.type ? "selected" : ""}>${typeEmoji(t.name) ? esc(typeEmoji(t.name)) + " " : ""}${esc(t.name)}</option>`).join("")}</select>
+      <div class="small muted" style="margin-bottom:.2rem">วันที่จบงานใหม่</div>
+      <button type="button" class="datebtn" id="trEndBtn">${esc(dowDate(st.end))}</button>
     </div>
-    <label class="chk"><input type="radio" name="trMode" value="old"> งานที่มีอยู่แล้ว</label>
-    <div id="trOld" style="margin:.4rem 0 .6rem 1.4rem" hidden>
-      <input type="search" id="trQ" placeholder="ค้นหาชื่องาน" style="width:100%;margin-bottom:.4rem">
+    <label class="chk"><input type="radio" name="trMode" value="old" ${st.mode === "old" ? "checked" : ""}> งานที่มีอยู่แล้ว</label>
+    <div id="trOld" style="margin:.4rem 0 .6rem 1.4rem" ${st.mode === "old" ? "" : "hidden"}>
+      <input type="search" id="trQ" placeholder="ค้นหาชื่องาน" value="${esc(st.q)}" style="width:100%;margin-bottom:.4rem">
       <select id="trSel" size="6" style="width:100%"></select>
     </div>
     <p id="trErr" class="form-error" hidden></p>
     <div class="form-actions"><button class="btn ghost" data-x>ยกเลิก</button><button class="btn primary" id="trOk">โอนคน</button></div>`);
+  const capture = () => {
+    st.eids = $$("[data-e]", c).filter((x) => x.checked).map((x) => x.dataset.e);
+    st.mode = $("input[name=trMode]:checked", c).value;
+    st.title = $("#trTitle", c).value; st.type = $("#trType", c).value; st.q = $("#trQ", c).value;
+    st.sel = $("#trSel", c).value || st.sel;
+  };
   const fillSel = () => {
     const q = $("#trQ", c).value.trim().toLowerCase();
-    $("#trSel", c).innerHTML = cands.filter((x) => !q || x.title.toLowerCase().includes(q)).slice(0, 80).map((x) => `<option value="${esc(x.id)}">${esc(tTitle(x))} · ${shortRange(x.startDate, x.endDate)}</option>`).join("") || `<option disabled>ไม่พบงาน</option>`;
+    $("#trSel", c).innerHTML = cands.filter((x) => !q || x.title.toLowerCase().includes(q)).slice(0, 80).map((x) => `<option value="${esc(x.id)}" ${x.id === st.sel ? "selected" : ""}>${esc(tTitle(x))} · ${shortRange(x.startDate, x.endDate)}</option>`).join("") || `<option disabled>ไม่พบงาน</option>`;
   };
   fillSel();
   $("#trQ", c).oninput = fillSel;
   $$("input[name=trMode]", c).forEach((r) => (r.onchange = () => { const nw = $("input[name=trMode]:checked", c).value === "new"; $("#trNew", c).hidden = !nw; $("#trOld", c).hidden = nw; }));
+  // เลือกวันที่ด้วยปฏิทินของระบบ (จิ้มครั้งเดียวใช้ค่าทันที) แล้วกลับมาที่หน้าต่างโอนคนพร้อมค่าที่กรอกไว้
+  $("#trDateBtn", c).onclick = () => { capture(); openDatePicker({ mode: "single", title: "เลือกวันที่เริ่มไปงานใหม่", start: st.date, min: j.startDate, max: jEnd, onPick: (d) => { st.date = d; if (st.end < d) st.end = d; openTransfer(j, st); }, onCancel: () => openTransfer(j, st) }); };
+  $("#trEndBtn", c).onclick = () => { capture(); openDatePicker({ mode: "single", title: "เลือกวันที่จบงานใหม่", start: st.end, min: st.date, onPick: (d) => { st.end = d; openTransfer(j, st); }, onCancel: () => openTransfer(j, st) }); };
   $("[data-x]", c).onclick = closeModal;
   $("#trOk", c).onclick = async (ev) => {
     const err = (m) => { const e = $("#trErr", c); e.textContent = m; e.hidden = false; };
-    const eids = $$("[data-e]", c).filter((x) => x.checked).map((x) => x.dataset.e);
-    const date = $("#trDate", c).value, mode = $("input[name=trMode]:checked", c).value;
+    capture();
+    const eids = st.eids, date = st.date, mode = st.mode;
     if (!eids.length) return err("เลือกพนักงานที่จะโอนอย่างน้อย 1 คน");
     if (!date || date < j.startDate || date > jEnd) return err(`วันที่เริ่มต้องอยู่ในช่วงของงานนี้ (${fmtRange(j.startDate, j.endDate)})`);
     let dest = null, title = "", end = "";
     if (mode === "new") {
-      title = $("#trTitle", c).value.trim(); end = $("#trEnd", c).value;
+      title = st.title.trim(); end = st.end;
       if (!title) return err("ใส่ชื่องานใหม่");
       if (!end || end < date) return err("วันที่จบงานใหม่ต้องไม่ก่อนวันที่เริ่ม");
     } else {
-      dest = findJob($("#trSel", c).value);
+      dest = findJob(st.sel);
       if (!dest) return err("เลือกงานปลายทาง");
       if ((dest.endDate || dest.startDate) < date) return err("งานปลายทางจบก่อนวันที่เริ่มโอน — เลือกวันที่หรืองานใหม่");
     }
@@ -1313,7 +1322,7 @@ function openTransfer(j) {
       if (mode === "new") {
         destTitle = title;
         destId = await saveJob(null, {
-          title, province: j.province || "", jobType: $("#trType", c).value, docNo: "", status: "planned", startDate: date, endDate: end, departTime: "",
+          title, province: j.province || "", jobType: st.type, docNo: "", status: "planned", startDate: date, endDate: end, departTime: "",
           headcount: eids.length, detail: `ดึงคนจากงาน: ${j.title}`, statusReason: "", employeeIds: eids, urgent: true,
           transfers: [{ dir: "in", date, jobId: j.id, title: j.title, empIds: eids, at, by }], ...stamp, createdAt: at, createdBy: by,
         });
