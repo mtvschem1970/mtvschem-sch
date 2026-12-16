@@ -433,3 +433,5 @@ html[data-theme="dark"] .leaflet-tile { filter: brightness(.75) contrast(1.1) sa
 .audit-ch { margin-top: .15rem; word-break: break-word; }
 
 .set-row input.emoji-in { flex: none; width: 56px; text-align: center; font-size: 1.15rem; padding-left: .2rem; padding-right: .2rem; }
+
+.status.urgent { background: #c2410c; color: #fff; border-color: #c2410c; }

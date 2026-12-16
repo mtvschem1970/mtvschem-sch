@@ -142,10 +142,10 @@ const AUDIT_FIELDS = {
   title: "ชื่องาน/ลูกค้า", province: "จังหวัด", jobType: "ประเภทงาน", docNo: "เลขที่เอกสาร", status: "สถานะ", statusReason: "เหตุผล",
   startDate: "วันที่ไป", endDate: "วันที่กลับ", departTime: "เวลานัดออกเดินทาง", headcount: "จำนวนคน", detail: "รายละเอียดงาน", employeeIds: "พนักงาน",
   actualDays: "จำนวนวันจริง", actualHeadcount: "จำนวนคนจริง", workStart: "เริ่มงานจริง", workEnd: "จบงานจริง", issues: "ปัญหา/หมายเหตุ", estCost: "ค่าใช้จ่ายโดยประมาณ",
-  gpsLat: "พิกัด (ละติจูด)", gpsLng: "พิกัด (ลองจิจูด)", washCounts: "อุปกรณ์ที่ล้าง", photos: "รูปประกอบ", driveFolderUrl: "โฟลเดอร์รูป",
+  empRanges: "ช่วงวันที่ของพนักงานแต่ละคน", transfers: "ประวัติการโอนคน", urgent: "งานด่วน/แทรก", gpsLat: "พิกัด (ละติจูด)", gpsLng: "พิกัด (ลองจิจูด)", washCounts: "อุปกรณ์ที่ล้าง", photos: "รูปประกอบ", driveFolderUrl: "โฟลเดอร์รูป",
 };
 const AUDIT_SKIP = new Set(["updatedAt", "updatedBy", "createdAt", "createdBy", "reportedAt", "reportedBy"]);
-const AUDIT_ACTIONS = { create: "สร้างงาน", update: "แก้ไขแผนงาน", report: "บันทึก Report", delete: "ลบงาน", import: "นำเข้าข้อมูล", backup: "สำรองข้อมูล", restore: "กู้คืนข้อมูล" };
+const AUDIT_ACTIONS = { create: "สร้างงาน", update: "แก้ไขแผนงาน", report: "บันทึก Report", delete: "ลบงาน", import: "นำเข้าข้อมูล", backup: "สำรองข้อมูล", restore: "กู้คืนข้อมูล", transfer: "โอนคนระหว่างงาน" };
 function auditVal(k, v) {
   if (v == null || v === "") return "-";
   if (k === "employeeIds") return (v || []).map(empName).join(", ") || "-";
@@ -332,7 +332,7 @@ const denied = () => (view.innerHTML = `<div class="panel empty">บัญชี
 // งานที่ยังไม่มีเลขที่เอกสาร (ไม่นับวันหยุด งานที่ยกเลิก/เลื่อน)
 const waitingDocNo = (j) => !(j.docNo || "").trim() && j.jobType !== "วันหยุด" && !["cancelled", "postponed"].includes(j.status);
 const noStaff = (j) => !(j.employeeIds || []).length && j.jobType !== "วันหยุด" && !["cancelled", "postponed"].includes(j.status);
-const docBadge = (j) => (waitingDocNo(j) ? `<span class="status docwait">รอหมายเลข</span>` : "") + (noStaff(j) ? `<span class="status nostaff">ยังไม่มีการลิสต์รายชื่อ</span>` : "");
+const docBadge = (j) => (j.urgent ? `<span class="status urgent">งานด่วน/แทรก</span>` : "") + (waitingDocNo(j) ? `<span class="status docwait">รอหมายเลข</span>` : "") + (noStaff(j) ? `<span class="status nostaff">ยังไม่มีการลิสต์รายชื่อ</span>` : "");
 const statusBadge = (s) => { const st = STATUSES[s || "planned"]; return st ? `<span class="status" style="--c:${st.color}">${st.label}</span>` : ""; };
 const typeChip = (t) => (t ? `<span class="chip" style="--c:${typeColor(t)}">${typeEmoji(t) ? esc(typeEmoji(t)) + " " : ""}${esc(t)}</span>` : "");
 // ชื่องานนำหน้าด้วยอีโมจิของประเภทงาน (แอดมินตั้งในหน้า ตั้งค่ารายการ — ไม่ตั้งก็ไม่แสดง)
@@ -355,6 +355,18 @@ function clashKind(a, b) {
   const edge = (d, s, e) => d === s || d === e;
   return edge(lo, as, ae) && edge(lo, bs, be) ? "chain" : "conflict";
 }
+// ช่วงวันที่ที่พนักงานแต่ละคนอยู่ในงานนี้: ปกติ = ช่วงของงาน แต่ถ้าถูกโอนระหว่างงานจะมี empRanges[eid] = { from?, to? } (null = ไม่ได้ร่วมงานเลย)
+function empSpan(j, eid) {
+  const js = j.startDate, je = j.endDate || j.startDate, r = j.empRanges && j.empRanges[eid];
+  const s = r && r.from && r.from > js ? r.from : js, e = r && r.to && r.to < je ? r.to : je;
+  return s <= e ? { startDate: s, endDate: e } : null;
+}
+const spanNote = (j, eid) => {
+  const sp = empSpan(j, eid), js = j.startDate, je = j.endDate || j.startDate;
+  if (!sp) return ` <small class="muted">(ไม่ได้ร่วมงาน)</small>`;
+  const a = sp.startDate !== js ? "ตั้งแต่ " + shortDay(sp.startDate) : "", b = sp.endDate !== je ? "ถึง " + shortDay(sp.endDate) : "";
+  return a || b ? ` <small class="muted">(${a}${a && b ? " " : ""}${b})</small>` : "";
+};
 const overlaps =(a, b) => a.startDate <= (b.endDate || b.startDate) && b.startDate <= (a.endDate || a.startDate);
 
 /* ================================================================ 1) ข้อมูลรวม */
@@ -471,7 +483,7 @@ function viewCalendar() {
 function viewJobDetail(id) {
   const j = findJob(id);
   if (!j) return notFound();
-  const emps = (j.employeeIds || []).map((eid) => `<a class="person" href="#/employee/${esc(eid)}">${esc(empName(eid))}</a>`).join("");
+  const emps = (j.employeeIds || []).map((eid) => `<a class="person" href="#/employee/${esc(eid)}">${esc(empName(eid))}</a>${spanNote(j, eid)}`).join("");
   const hasGps = j.gpsLat != null && j.gpsLng != null;
   view.innerHTML = `
     <a class="back" href="#/jobs">← กลับ</a>
@@ -516,6 +528,7 @@ function viewJobDetail(id) {
     </section>`;
   if (hasGps) showMap($("#map"), j.gpsLat, j.gpsLng, j.title);
   bindGallery(j);
+  bindTransferPanel(j);
   if (can.admin()) bindAuditPanel(j);
   $("#delJob")?.addEventListener("click", async (e) => {
     if (!(await confirmBox(`ลบงาน “${j.title}” (${fmtRange(j.startDate, j.endDate)})? ลบแล้วกู้คืนไม่ได้`, "ลบงาน"))) return;
@@ -811,11 +824,12 @@ function viewJobForm(id) {
 
   /* ---------- พนักงาน: กดปุ่ม → หน้าต่างย่อยให้เลือก */
   // งานของพนักงานที่ชนกับช่วงวันที่เลือก: "ติดงาน" = ซ้อนกัน, "ต่อเนื่อง" = เสร็จงานหนึ่งแล้วไปอีกงานในวันเดียวกัน
-  const clashLabel = (list) => list.map((h) => `${h.x.title} (${shortRange(h.x.startDate, h.x.endDate)})`).join(", ");
+  const clashLabel = (list) => list.map((h) => `${h.x.title} (${shortRange(h.sp.startDate, h.sp.endDate)})`).join(", ");
   function empClash(eid, s, e) {
     const hits = s ? state.jobs
       .filter((x) => x.id !== id && !["cancelled", "postponed"].includes(x.status) && x.jobType !== "วันหยุด" && (x.employeeIds || []).includes(eid))
-      .map((x) => ({ x, kind: clashKind({ startDate: s, endDate: e }, x) })).filter((h) => h.kind) : [];
+      .map((x) => ({ x, sp: empSpan(x, eid) })).filter((h) => h.sp)
+      .map((h) => ({ x: h.x, sp: h.sp, kind: clashKind({ startDate: s, endDate: e }, h.sp) })).filter((h) => h.kind) : [];
     return { conflicts: hits.filter((h) => h.kind === "conflict"), chains: hits.filter((h) => h.kind === "chain") };
   }
   function empNotesHtml(eid, s, e) {
@@ -1229,6 +1243,109 @@ function annForm(a) {
   });
 }
 
+/* ---------- โอนคนระหว่างงาน: งาน A มีคนอยู่ แล้วมีงาน B แทรก ต้องแบ่งคนไป B ตั้งแต่วันที่ X — ตั้งช่วงวันที่ของแต่ละคนในทั้งสองงานให้อัตโนมัติ */
+function bindTransferPanel(j) {
+  const list = (j.transfers || []).slice().sort((a, b) => (b.date || "").localeCompare(a.date || ""));
+  if (!list.length && !can.edit()) return;
+  view.insertAdjacentHTML("beforeend", `<section class="panel"><h3>โอนคนระหว่างงาน</h3>
+    ${list.length ? `<ul class="audit-list">${list.map((t) => `<li class="audit-row"><div><b>${t.dir === "in" ? "รับคนมาจาก" : "โอนคนไป"}</b> <a href="#/job/${esc(t.jobId)}">${esc(t.title || "งาน")}</a> · ตั้งแต่ ${fmtDate(t.date)}</div>
+      <div class="small">${(t.empIds || []).map((x) => esc(empName(x))).join(", ")}</div><div class="muted small">โดย ${esc(t.by || "-")} · ${fmtStamp(t.at)}</div></li>`).join("")}</ul>` : `<p class="muted small">ยังไม่มีการโอนคน</p>`}
+    ${can.edit() ? `<button type="button" class="btn" id="trBtn">โอนคนไปงานอื่น</button>` : ""}</section>`);
+  $("#trBtn")?.addEventListener("click", () => openTransfer(j));
+}
+function openTransfer(j) {
+  const jEnd = j.endDate || j.startDate;
+  const members = (j.employeeIds || []).filter((eid) => empSpan(j, eid));
+  if (!members.length) return toast("งานนี้ไม่มีพนักงานให้โอน", "error");
+  const t0 = today(), def = t0 > j.startDate && t0 <= jEnd ? t0 : jEnd > j.startDate ? addDays(j.startDate, 1) : j.startDate;
+  const cands = state.jobs.filter((x) => x.id !== j.id && x.jobType !== "วันหยุด" && !["cancelled", "postponed"].includes(x.status) && (x.endDate || x.startDate) >= j.startDate)
+    .sort((a, b) => a.startDate.localeCompare(b.startDate));
+  const c = openModal(`<h2>โอนคนไปงานอื่น</h2>
+    <p class="small muted">จากงาน: <b>${esc(j.title)}</b> (${fmtRange(j.startDate, j.endDate)})</p>
+    <div class="jf-label">1) เลือกคนที่จะโอน</div>
+    ${members.map((eid) => `<label class="chk" style="display:block;margin:.25rem 0"><input type="checkbox" data-e="${esc(eid)}"> ${esc(empName(eid))}${spanNote(j, eid)}</label>`).join("")}
+    <div class="jf-label" style="margin-top:.7rem">2) วันที่เริ่มไปงานใหม่ (คนที่เลือกจะอยู่งานนี้ถึงวันก่อนหน้านั้น)</div>
+    <input type="date" id="trDate" value="${esc(def)}" min="${esc(j.startDate)}" max="${esc(jEnd)}">
+    <div class="jf-label" style="margin-top:.7rem">3) ไปงานไหน</div>
+    <label class="chk"><input type="radio" name="trMode" value="new" checked> สร้างงานใหม่ (งานด่วน/แทรก)</label>
+    <div id="trNew" style="margin:.4rem 0 .6rem 1.4rem">
+      <input type="text" id="trTitle" placeholder="ชื่อลูกค้า / ชื่องานใหม่" style="width:100%;margin-bottom:.4rem">
+      <select id="trType" style="width:100%;margin-bottom:.4rem">${JOB_TYPES.map((t) => `<option value="${esc(t.name)}" ${t.name === j.jobType ? "selected" : ""}>${typeEmoji(t.name) ? esc(typeEmoji(t.name)) + " " : ""}${esc(t.name)}</option>`).join("")}</select>
+      <label class="small">วันที่จบงานใหม่ <input type="date" id="trEnd" value="${esc(jEnd)}"></label>
+    </div>
+    <label class="chk"><input type="radio" name="trMode" value="old"> งานที่มีอยู่แล้ว</label>
+    <div id="trOld" style="margin:.4rem 0 .6rem 1.4rem" hidden>
+      <input type="search" id="trQ" placeholder="ค้นหาชื่องาน" style="width:100%;margin-bottom:.4rem">
+      <select id="trSel" size="6" style="width:100%"></select>
+    </div>
+    <p id="trErr" class="form-error" hidden></p>
+    <div class="form-actions"><button class="btn ghost" data-x>ยกเลิก</button><button class="btn primary" id="trOk">โอนคน</button></div>`);
+  const fillSel = () => {
+    const q = $("#trQ", c).value.trim().toLowerCase();
+    $("#trSel", c).innerHTML = cands.filter((x) => !q || x.title.toLowerCase().includes(q)).slice(0, 80).map((x) => `<option value="${esc(x.id)}">${esc(tTitle(x))} · ${shortRange(x.startDate, x.endDate)}</option>`).join("") || `<option disabled>ไม่พบงาน</option>`;
+  };
+  fillSel();
+  $("#trQ", c).oninput = fillSel;
+  $$("input[name=trMode]", c).forEach((r) => (r.onchange = () => { const nw = $("input[name=trMode]:checked", c).value === "new"; $("#trNew", c).hidden = !nw; $("#trOld", c).hidden = nw; }));
+  $("[data-x]", c).onclick = closeModal;
+  $("#trOk", c).onclick = async (ev) => {
+    const err = (m) => { const e = $("#trErr", c); e.textContent = m; e.hidden = false; };
+    const eids = $$("[data-e]", c).filter((x) => x.checked).map((x) => x.dataset.e);
+    const date = $("#trDate", c).value, mode = $("input[name=trMode]:checked", c).value;
+    if (!eids.length) return err("เลือกพนักงานที่จะโอนอย่างน้อย 1 คน");
+    if (!date || date < j.startDate || date > jEnd) return err(`วันที่เริ่มต้องอยู่ในช่วงของงานนี้ (${fmtRange(j.startDate, j.endDate)})`);
+    let dest = null, title = "", end = "";
+    if (mode === "new") {
+      title = $("#trTitle", c).value.trim(); end = $("#trEnd", c).value;
+      if (!title) return err("ใส่ชื่องานใหม่");
+      if (!end || end < date) return err("วันที่จบงานใหม่ต้องไม่ก่อนวันที่เริ่ม");
+    } else {
+      dest = findJob($("#trSel", c).value);
+      if (!dest) return err("เลือกงานปลายทาง");
+      if ((dest.endDate || dest.startDate) < date) return err("งานปลายทางจบก่อนวันที่เริ่มโอน — เลือกวันที่หรืองานใหม่");
+    }
+    ev.target.disabled = true;
+    try {
+      const at = new Date().toISOString(), by = state.user.name, stamp = { updatedAt: at, updatedBy: by };
+      const prevDay = addDays(date, -1);
+      let destId, destTitle;
+      // 1) ฝั่งงานปลายทาง (ทำก่อน: ถ้าพลาดกลางทาง คนยังอยู่ในงานเดิม ไม่หายไป)
+      if (mode === "new") {
+        destTitle = title;
+        destId = await saveJob(null, {
+          title, province: j.province || "", jobType: $("#trType", c).value, docNo: "", status: "planned", startDate: date, endDate: end, departTime: "",
+          headcount: eids.length, detail: `ดึงคนจากงาน: ${j.title}`, statusReason: "", employeeIds: eids, urgent: true,
+          transfers: [{ dir: "in", date, jobId: j.id, title: j.title, empIds: eids, at, by }], ...stamp, createdAt: at, createdBy: by,
+        });
+      } else {
+        destId = dest.id; destTitle = dest.title;
+        const ids2 = [...(dest.employeeIds || [])], r2 = { ...(dest.empRanges || {}) };
+        const added = [];
+        for (const eid of eids) {
+          if (ids2.includes(eid)) continue;
+          ids2.push(eid); added.push(eid);
+          if (date > dest.startDate) r2[eid] = { from: date };
+        }
+        const d2 = { employeeIds: ids2, empRanges: r2, transfers: [...(dest.transfers || []), { dir: "in", date, jobId: j.id, title: j.title, empIds: eids, at, by }], ...stamp };
+        await api.update("jobs", dest.id, d2); Object.assign(dest, d2);
+        audit("transfer", dest.id, dest.title, [{ f: "employeeIds", a: "-", b: `รับมาจาก “${j.title}” ตั้งแต่ ${date}: ${eids.map(empName).join(", ")}${added.length < eids.length ? " (บางคนอยู่ในงานนี้อยู่แล้ว)" : ""}` }]);
+      }
+      // 2) ฝั่งงานเดิม: ตั้งวันจบของคนที่โอน (ถ้าโอนตั้งแต่วันแรกของเขา ให้เอาออกจากงานเดิมเลย)
+      let ids = [...(j.employeeIds || [])];
+      const ranges = { ...(j.empRanges || {}) };
+      for (const eid of eids) {
+        const sp = empSpan(j, eid);
+        if (!sp || sp.startDate >= date) { ids = ids.filter((x) => x !== eid); delete ranges[eid]; }
+        else ranges[eid] = { ...(ranges[eid] || {}), to: prevDay };
+      }
+      const d1 = { employeeIds: ids, empRanges: ranges, transfers: [...(j.transfers || []), { dir: "out", date, jobId: destId, title: destTitle, empIds: eids, at, by }], ...stamp };
+      await api.update("jobs", j.id, d1); Object.assign(j, d1);
+      audit("transfer", j.id, j.title, [{ f: "employeeIds", a: `อยู่ในงานนี้ถึง ${prevDay}`, b: `โอนไป “${destTitle}” ตั้งแต่ ${date}: ${eids.map(empName).join(", ")}` }]);
+      closeModal(); toast(`โอน ${eids.length} คนไป “${destTitle}” แล้ว`); route({ keep: true });
+    } catch (ex) { console.error(ex); err("โอนไม่สำเร็จ: " + (ex.code || ex.message) + " (ตรวจดูงานทั้งสองก่อนลองใหม่)"); ev.target.disabled = false; }
+  };
+}
+
 /* ---------- ประวัติการแก้ไข (แอดมิน) */
 const auditRow = (x, withJob) => `<li class="audit-row">
   <div><b>${esc(AUDIT_ACTIONS[x.action] || x.action)}</b> · ${esc(x.user || "-")} <span class="muted small">(${esc(ROLES[x.role] || x.role || "-")})</span> · <span class="muted small">${fmtStamp(x.at)}</span></div>
@@ -1261,10 +1378,11 @@ async function viewAudit() {
 let empQ = "", showInactive = false, empRank = false;
 // เลเวล: จำนวนวันที่ออกงานจริง (งานที่จบแล้ว) → เลเวล พร้อมความคืบหน้าไปเลเวลถัดไป
 // วันออกงานของงานหนึ่ง (นับเฉพาะวันที่ผ่านมาแล้วจริง ไม่นับวันนี้และอนาคต) — คืน null ถ้าไม่นับ
-function xpDays(j, yesterday) {
-  if (XP_EXCLUDE_TYPES.includes(j.jobType) || ["cancelled", "postponed"].includes(j.status) || j.startDate > yesterday) return null;
-  const end = (j.endDate || j.startDate) < yesterday ? (j.endDate || j.startDate) : yesterday;
-  return daysBetween(j.startDate, end);
+function xpDays(j, yesterday, eid) {
+  const sp = eid ? empSpan(j, eid) : { startDate: j.startDate, endDate: j.endDate || j.startDate };   // นับตามช่วงที่พนักงานคนนั้นอยู่ในงานจริง (กรณีโอนระหว่างงาน)
+  if (!sp || XP_EXCLUDE_TYPES.includes(j.jobType) || ["cancelled", "postponed"].includes(j.status) || sp.startDate > yesterday) return null;
+  const end = sp.endDate < yesterday ? sp.endDate : yesterday;
+  return daysBetween(sp.startDate, end);
 }
 // คำนวณเลเวลได้โดยไม่ต้องโหลดงานเก่า: มียอดสะสมของงานก่อนจุดตัด (xpBase) ที่ตรงกับช่วงที่โหลดอยู่
 const levelsReady = () => state.fullJobs || (!!state.xpBase && state.xpBase.cutoff === state.jobsCutoff);
@@ -1275,9 +1393,11 @@ async function buildXpBase(force) {
   const cutoff = addDays(today(), -365), yesterday = addDays(today(), -1), days = {}, jobs = {};
   for (const j of state.jobs) {
     if (j.startDate >= cutoff) continue;
-    const d = xpDays(j, yesterday);
-    if (d == null) continue;
-    for (const eid of j.employeeIds || []) { days[eid] = (days[eid] || 0) + d; jobs[eid] = (jobs[eid] || 0) + 1; }
+    for (const eid of j.employeeIds || []) {
+      const d = xpDays(j, yesterday, eid);
+      if (d == null) continue;
+      days[eid] = (days[eid] || 0) + d; jobs[eid] = (jobs[eid] || 0) + 1;
+    }
   }
   await api.set("settings", "xpBase", { cutoff, days, jobs, updatedAt: new Date().toISOString() });
   return true;
@@ -1289,7 +1409,7 @@ function empLevel(eid) {
   let days = useBase ? state.xpBase.days?.[eid] || 0 : 0, jobs = useBase ? state.xpBase.jobs?.[eid] || 0 : 0;
   for (const j of state.jobs) {
     if (!(j.employeeIds || []).includes(eid)) continue;
-    const d = xpDays(j, yesterday);
+    const d = xpDays(j, yesterday, eid);
     if (d == null) continue;
     days += d; jobs++;
   }
@@ -1356,7 +1476,7 @@ function viewEmployeeDetail(id) {
   if (!e) return notFound();
   const jobs = state.jobs.filter((j) => (j.employeeIds || []).includes(id)).sort((a, b) => b.startDate.localeCompare(a.startDate));
   const thisMonth = today().slice(0, 7);
-  const daysThisMonth = jobs.filter((j) => j.startDate.startsWith(thisMonth) && !["cancelled", "postponed"].includes(j.status)).reduce((s, j) => s + daysBetween(j.startDate, j.endDate), 0);
+  const daysThisMonth = jobs.filter((j) => j.startDate.startsWith(thisMonth) && !["cancelled", "postponed"].includes(j.status)).reduce((s, j) => { const sp = empSpan(j, id); return s + (sp ? daysBetween(sp.startDate, sp.endDate) : 0); }, 0);
   const tel = (e.phone || "").replace(/[^\d+]/g, "");
   const L = empLevel(id);
   view.innerHTML = `
