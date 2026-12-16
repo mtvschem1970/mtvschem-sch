@@ -492,7 +492,7 @@ function viewJobDetail(id) {
       <div class="actions">
         <button class="btn" id="copyJob" title="คัดลอกรายละเอียดงาน เพื่อวางใน LINE">คัดลอกไปวางใน LINE</button>
         ${can.report(j) ? `<a class="btn primary" href="#/job/${esc(id)}/report">บันทึก Report</a>` : ""}
-        ${can.edit() ? `<a class="btn" href="#/job/${esc(id)}/edit">แก้ไข</a><button class="btn" id="dupJob" title="สร้างงานใหม่จากงานนี้">ทำซ้ำ</button><button class="btn danger" id="delJob">ลบ</button>` : ""}
+        ${can.edit() ? `<a class="btn" href="#/job/${esc(id)}/edit">แก้ไข</a><button class="btn" id="trBtn" title="แบ่งพนักงานไปทำงานอื่นระหว่างงานนี้">โอนคนไปงานอื่น</button>` : ""}${can.admin() ? `<button class="btn" id="auditBtn" title="ใครสร้าง/แก้ไขงานนี้อะไรบ้าง">ประวัติการแก้ไข</button>` : ""}${can.edit() ? `<button class="btn" id="dupJob" title="สร้างงานใหม่จากงานนี้">ทำซ้ำ</button><button class="btn danger" id="delJob">ลบ</button>` : ""}
       </div>
     </div>
     <section class="panel">
@@ -529,7 +529,8 @@ function viewJobDetail(id) {
   if (hasGps) showMap($("#map"), j.gpsLat, j.gpsLng, j.title);
   bindGallery(j);
   bindTransferPanel(j);
-  if (can.admin()) bindAuditPanel(j);
+  $("#trBtn")?.addEventListener("click", () => openTransfer(j));
+  $("#auditBtn")?.addEventListener("click", () => openAuditModal(j));
   $("#delJob")?.addEventListener("click", async (e) => {
     if (!(await confirmBox(`ลบงาน “${j.title}” (${fmtRange(j.startDate, j.endDate)})? ลบแล้วกู้คืนไม่ได้`, "ลบงาน"))) return;
     await busy(e.target, async () => {
@@ -1242,12 +1243,10 @@ function annForm(a) {
 /* ---------- โอนคนระหว่างงาน: งาน A มีคนอยู่ แล้วมีงาน B แทรก ต้องแบ่งคนไป B ตั้งแต่วันที่ X — ตั้งช่วงวันที่ของแต่ละคนในทั้งสองงานให้อัตโนมัติ */
 function bindTransferPanel(j) {
   const list = (j.transfers || []).slice().sort((a, b) => (b.date || "").localeCompare(a.date || ""));
-  if (!list.length && !can.edit()) return;
+  if (!list.length) return;
   view.insertAdjacentHTML("beforeend", `<section class="panel"><h3>โอนคนระหว่างงาน</h3>
     ${list.length ? `<ul class="audit-list">${list.map((t) => `<li class="audit-row"><div><b>${t.dir === "in" ? "รับคนมาจาก" : "โอนคนไป"}</b> <a href="#/job/${esc(t.jobId)}">${esc(t.title || "งาน")}</a> · ตั้งแต่ ${fmtDate(t.date)}</div>
-      <div class="small">${(t.empIds || []).map((x) => esc(empName(x))).join(", ")}</div><div class="muted small">โดย ${esc(t.by || "-")} · ${fmtStamp(t.at)}</div></li>`).join("")}</ul>` : `<p class="muted small">ยังไม่มีการโอนคน</p>`}
-    ${can.edit() ? `<button type="button" class="btn" id="trBtn">โอนคนไปงานอื่น</button>` : ""}</section>`);
-  $("#trBtn")?.addEventListener("click", () => openTransfer(j));
+      <div class="small">${(t.empIds || []).map((x) => esc(empName(x))).join(", ")}</div><div class="muted small">โดย ${esc(t.by || "-")} · ${fmtStamp(t.at)}</div></li>`).join("")}</ul>` : ""}</section>`);
 }
 function openTransfer(j, st) {
   const jEnd = j.endDate || j.startDate;
@@ -1361,18 +1360,17 @@ const auditRow = (x, withJob) => `<li class="audit-row">
   ${withJob ? `<div class="small">${x.jobId ? `<a href="#/job/${esc(x.jobId)}">${esc(x.title || "(ไม่มีชื่อ)")}</a>` : esc(x.title || "")}</div>` : ""}
   ${(x.changes || []).map((c) => `<div class="small audit-ch"><span class="muted">${esc(AUDIT_FIELDS[c.f] || c.f)}:</span> ${esc(c.a)} <b>→</b> ${esc(c.b)}</div>`).join("")}
 </li>`;
-function bindAuditPanel(j) {
-  view.insertAdjacentHTML("beforeend", `<section class="panel"><h3>ประวัติการแก้ไข (เฉพาะแอดมิน)</h3>
+async function openAuditModal(j) {
+  const c = openModal(`<h2>ประวัติการแก้ไข</h2>
+    <p class="small"><b>${esc(j.title)}</b></p>
     <p class="muted small">สร้างโดย: ${esc(j.createdBy) || "-"}${j.createdAt ? " · " + fmtStamp(j.createdAt) : ""}<br>แก้ไขล่าสุดโดย: ${esc(j.updatedBy || j.reportedBy) || "-"}${j.updatedAt || j.reportedAt ? " · " + fmtStamp(j.updatedAt || j.reportedAt) : ""}</p>
-    <button type="button" class="btn sm" id="showAudit">ดูประวัติทั้งหมดของงานนี้</button><ul class="audit-list" id="auditList"></ul></section>`);
-  $("#showAudit").onclick = async (ev) => {
-    ev.target.disabled = true; ev.target.textContent = "กำลังโหลด…";
-    try {
-      const rows = await api.logs({ jobId: j.id });
-      $("#auditList").innerHTML = rows.length ? rows.map((x) => auditRow(x, false)).join("") : `<li class="muted small">ยังไม่มีบันทึก (ระบบเริ่มเก็บประวัติตั้งแต่เปิดใช้ฟีเจอร์นี้)</li>`;
-      ev.target.hidden = true;
-    } catch (e) { ev.target.disabled = false; ev.target.textContent = "ดูประวัติทั้งหมดของงานนี้"; toast("โหลดประวัติไม่สำเร็จ: " + (e.code || e.message), "error"); }
-  };
+    <div style="max-height:55vh;overflow:auto"><ul class="audit-list" id="auditList"><li class="muted small">กำลังโหลด…</li></ul></div>
+    <div class="form-actions"><button class="btn ghost" data-x>ปิด</button></div>`);
+  $("[data-x]", c).onclick = closeModal;
+  try {
+    const rows = await api.logs({ jobId: j.id });
+    $("#auditList", c).innerHTML = rows.length ? rows.map((x) => auditRow(x, false)).join("") : `<li class="muted small">ยังไม่มีบันทึก (ระบบเริ่มเก็บประวัติตั้งแต่เปิดใช้ฟีเจอร์นี้)</li>`;
+  } catch (e) { $("#auditList", c).innerHTML = `<li style="color:var(--bad)">โหลดประวัติไม่สำเร็จ (${esc(e.code || e.message)})</li>`; }
 }
 async function viewAudit() {
   if (!can.admin()) return denied();
