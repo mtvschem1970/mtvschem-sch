@@ -108,7 +108,7 @@ async function loadAll() {
     unsubs.push(api.subscribe("settings", (docs) => {
       state.settings = docs.find((d) => d.id === "lists") || null;
       state.xpBase = docs.find((d) => d.id === "xpBase") || null;
-      applySettings(state.settings);
+      applySettings(state.settings); applyAppIcon(state.settings);
       if (first) { first = false; resolve(); } else scheduleRefresh();
     }, (err) => { console.warn("settings", err); if (first) { first = false; resolve(); } }));
   });
@@ -188,6 +188,47 @@ async function saveJob(id, data) {
   if (!state.fullJobs && data.startDate && data.startDate < state.jobsCutoff) ensureFullJobs().catch(() => {});
   return rid;
 }
+/* ---------- ไอคอนเว็บ (แท็บเบราว์เซอร์ + ทางลัดหน้าจอมือถือ): แอดมินตั้งในหน้า ตั้งค่ารายการ — ไม่ตั้งใช้ไอคอนเริ่มต้นในโฟลเดอร์ icons */
+let manifestUrl = null;
+function applyAppIcon(cfg) {
+  const icon = cfg && typeof cfg.icon === "string" && /^data:image\/(png|jpeg);base64,/.test(cfg.icon) ? cfg.icon : "";
+  const name = ((cfg && cfg.appName) || "").trim() || "MTVSCHEM";
+  const size = Number(cfg && cfg.iconSize) || 256;
+  const setLink = (rel, href, type) => { const l = document.head.querySelector(`link[rel="${rel}"]`); if (l) { l.href = href; if (type) l.type = type; } };
+  const type = icon.startsWith("data:image/jpeg") ? "image/jpeg" : "image/png";
+  setLink("icon", icon || "icons/favicon.png", type);
+  setLink("apple-touch-icon", icon || "icons/apple-touch-icon.png");
+  document.head.querySelectorAll('meta[name="apple-mobile-web-app-title"], meta[name="application-name"]').forEach((m) => (m.content = name));
+  // manifest (Android/Chrome ใช้ตอนเพิ่มทางลัด): ถ้ามีไอคอนหรือชื่อที่ตั้งเอง สร้างขึ้นใหม่ทันที ไม่งั้นใช้ไฟล์ manifest.webmanifest เดิม
+  if (manifestUrl) { URL.revokeObjectURL(manifestUrl); manifestUrl = null; }
+  const abs = (f) => new URL(f, location.href).href;
+  if (icon || name !== "MTVSCHEM") {
+    const m = {
+      name, short_name: name, start_url: location.origin + location.pathname, scope: location.origin + location.pathname, display: "standalone", lang: "th",
+      background_color: "#12315c", theme_color: "#12315c",
+      icons: icon ? [{ src: icon, sizes: `${size}x${size}`, type }] : [{ src: abs("icons/icon-192.png"), sizes: "192x192", type: "image/png" }, { src: abs("icons/icon-512.png"), sizes: "512x512", type: "image/png" }],
+    };
+    manifestUrl = URL.createObjectURL(new Blob([JSON.stringify(m)], { type: "application/manifest+json" }));
+    setLink("manifest", manifestUrl);
+  } else setLink("manifest", "manifest.webmanifest");
+  try { icon || name !== "MTVSCHEM" ? localStorage.setItem("mtvschem_icon", JSON.stringify({ icon, appName: name, iconSize: size })) : localStorage.removeItem("mtvschem_icon"); } catch { /* เต็ม/ปิดไว้ ก็ข้าม */ }
+}
+try { const cached = JSON.parse(localStorage.getItem("mtvschem_icon") || "null"); if (cached) applyAppIcon(cached); } catch { /* ignore */ }
+// ย่อรูปที่เลือกเป็นสี่เหลี่ยมจัตุรัส (ตัดกลางภาพ) ขนาดเล็กพอเก็บในค่าตั้งค่า — ไม่ใช่รูปเก็บถาวรขนาดใหญ่
+async function makeIcon(file, bg) {
+  const bmp = await createImageBitmap(file);
+  const side = Math.min(bmp.width, bmp.height), sx = (bmp.width - side) / 2, sy = (bmp.height - side) / 2;
+  for (const n of [256, 192, 144]) {
+    const cv = document.createElement("canvas"); cv.width = cv.height = n;
+    const ctx = cv.getContext("2d"); ctx.fillStyle = bg || "#ffffff"; ctx.fillRect(0, 0, n, n); ctx.drawImage(bmp, sx, sy, side, side, 0, 0, n, n);
+    let data = cv.toDataURL("image/png");
+    if (data.length <= 150000) return { data, size: n };
+    data = cv.toDataURL("image/jpeg", 0.85);
+    if (data.length <= 150000) return { data, size: n };
+  }
+  throw new Error("รูปละเอียดเกินไป ลองใช้รูปโลโก้ที่เรียบกว่านี้");
+}
+
 /* ================================================================ auth / boot */
 // ล็อกอินด้วย "ชื่อผู้ใช้ + รหัสผ่าน": Firebase ต้องการรูปแบบอีเมล จึงต่อท้ายชื่อผู้ใช้ด้วยโดเมนภายในให้อัตโนมัติ (ผู้ใช้ไม่ต้องรู้)
 const LOGIN_DOMAIN = "@mtvschem.local";
@@ -1570,11 +1611,13 @@ const userErr = (e) => USER_ERR[e.code] || USER_ERR[String(e.message).split(" ")
 function viewSettings() {
   if (!can.admin()) return denied();
   let types = JOB_TYPES.map((t) => ({ ...t })), snips = [...DETAIL_SNIPPETS], wash = [...WASH_ITEMS];
+  let icon = state.settings?.icon || "", iconSize = state.settings?.iconSize || 256, iconBg = state.settings?.iconBg || "#ffffff", appName = state.settings?.appName || "";
   const LOCKED = new Set(XP_EXCLUDE_TYPES); // ชื่อที่ระบบใช้คำนวณเลเวล/วันหยุด — เปลี่ยนสีได้ แต่ลบ/เปลี่ยนชื่อไม่ได้
   const sync = () => {
     $$("[data-ti]").forEach((r) => { const t = types[+r.dataset.ti]; t.name = $("[data-tn]", r).value; t.color = $("[data-tc]", r).value; t.emoji = firstGlyph($("[data-te]", r).value); });
     $$("[data-si]").forEach((r) => { snips[+r.dataset.si] = $("input", r).value; });
     $$("[data-wi]").forEach((r) => { wash[+r.dataset.wi] = $("input", r).value; });
+    if ($("#appName")) { appName = $("#appName").value; iconBg = $("#iconBg").value; }
   };
   const move = (arr, i, d) => { const j = i + d; if (j >= 0 && j < arr.length) [arr[i], arr[j]] = [arr[j], arr[i]]; };
   function draw() {
@@ -1617,6 +1660,18 @@ function viewSettings() {
         </div>`).join("")}
         <button type="button" class="btn sm" id="wAdd">+ เพิ่มรายการอุปกรณ์</button>
       </div>
+      <div class="panel"><h2>ไอคอนเว็บ (ทางลัดบนมือถือ)</h2>
+        <p class="muted small">ใช้เป็นไอคอนแท็บเบราว์เซอร์ และเป็นไอคอนตอนเพิ่มทางลัดหน้าจอมือถือ เลือกรูปโลโก้ (ระบบตัดกลางภาพเป็นสี่เหลี่ยมจัตุรัสให้) · คนที่เพิ่มทางลัดไว้แล้วต้องลบทางลัดเดิมแล้วเพิ่มใหม่ ไอคอนถึงจะเปลี่ยน</p>
+        <div style="display:flex;gap:1rem;align-items:center;flex-wrap:wrap">
+          <img id="iconPrev" src="${esc(icon || "icons/icon-192.png")}" width="72" height="72" alt="ไอคอน" style="border-radius:16px;border:1px solid var(--line2)">
+          <div style="display:grid;gap:.5rem">
+            <input type="file" id="iconFile" accept="image/*">
+            <label class="small">สีพื้นหลัง (ใช้เมื่อรูปมีส่วนโปร่งใส) <input type="color" id="iconBg" value="${esc(iconBg)}"></label>
+            <label class="small">ชื่อใต้ไอคอน <input type="text" id="appName" maxlength="14" value="${esc(appName)}" placeholder="MTVSCHEM"></label>
+            <div><button type="button" class="btn sm" id="iconReset">ใช้ไอคอนเริ่มต้น</button> <span class="muted small" id="iconMsg"></span></div>
+          </div>
+        </div>
+      </div>
       <div class="panel"><h2>เลเวลพนักงาน</h2>
         <p class="muted small">ระบบเก็บยอดวันออกงานของงานที่เก่ากว่า 1 ปีไว้ เพื่อให้หน้าพนักงานแสดงเลเวลได้โดยไม่ต้องโหลดงานเก่าทุกครั้ง (ช่วยประหยัดโควตา Firebase)${state.xpBase ? `<br>คำนวณล่าสุด: ${esc(fmtDate((state.xpBase.updatedAt || "").slice(0, 10)))} · นับงานก่อน ${esc(fmtDate(state.xpBase.cutoff))}` : "<br>ยังไม่เคยคำนวณ — จะคำนวณอัตโนมัติเมื่อแอดมินเปิดหน้าพนักงานครั้งแรก"}</p>
         <button type="button" class="btn" id="rebaseBtn">คำนวณยอดเลเวลของงานเก่าใหม่</button>
@@ -1633,6 +1688,14 @@ function viewSettings() {
     $("#tAdd").onclick = () => { sync(); types.push({ name: "", color: "#475569", emoji: "" }); draw(); $$("[data-tn]").pop().focus(); };
     $("#wAdd").onclick = () => { sync(); wash.push(""); draw(); $$("[data-wi] input").pop().focus(); };
     $("#sAdd").onclick = () => { sync(); snips.push(""); draw(); $$("[data-si] input").pop().focus(); };
+    $("#iconFile").onchange = async (ev) => {
+      const f = ev.target.files[0]; ev.target.value = "";
+      if (!f) return;
+      sync();
+      try { const r = await makeIcon(f, iconBg); icon = r.data; iconSize = r.size; draw(); $("#iconMsg").textContent = "เลือกรูปแล้ว กด บันทึก เพื่อใช้งาน"; }
+      catch (e) { toast(e.message || "ใช้รูปนี้ไม่ได้", "error"); }
+    };
+    $("#iconReset").onclick = () => { sync(); icon = ""; draw(); $("#iconMsg").textContent = "จะกลับเป็นไอคอนเริ่มต้นเมื่อกด บันทึก"; };
     $("#rebaseBtn").onclick = async (ev) => {
       const b = ev.target; b.disabled = true; b.textContent = "กำลังคำนวณ…";
       try { await ensureFullJobs(); await buildXpBase(true); toast("คำนวณแล้ว (มีผลเต็มที่หลังโหลดหน้าเว็บใหม่)"); }
@@ -1654,9 +1717,9 @@ function viewSettings() {
     // ประเภทเดิมที่ถูกลบ/เปลี่ยนชื่อ → เก็บเป็นประเภทเก่า เพื่อให้งานเก่ายังมีสีและกรองได้
     const legacy = [...LEGACY_JOB_TYPES, ...JOB_TYPES].filter((t) => !names.has(t.name)).map((t) => ({ name: t.name, color: t.color, emoji: t.emoji || "" }));
     await busy(btn, async () => {
-      const data = { jobTypes: ty, snippets: sn, washItems: wn, legacyTypes: legacy, updatedAt: new Date().toISOString(), updatedBy: state.user.name };
+      const data = { jobTypes: ty, snippets: sn, washItems: wn, legacyTypes: legacy, icon, iconSize, iconBg, appName: appName.trim(), updatedAt: new Date().toISOString(), updatedBy: state.user.name };
       await api.set("settings", "lists", data);
-      state.settings = { id: "lists", ...data }; applySettings(state.settings);
+      state.settings = { id: "lists", ...data }; applySettings(state.settings); applyAppIcon(state.settings);
       toast("บันทึกการตั้งค่าแล้ว"); location.hash = "#/users";
     });
   }
