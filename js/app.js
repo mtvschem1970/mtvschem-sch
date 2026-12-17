@@ -481,7 +481,10 @@ function jobCard(j) {
       <a class="ia edit" href="#/job/${id}/edit" title="แก้ไข" aria-label="แก้ไข">${ICON.edit}<span class="lbl">แก้ไข</span></a>
       <button type="button" class="ia del" data-jc="del" data-id="${id}" title="ลบ" aria-label="ลบ">${ICON.trash}<span class="lbl">ลบ</span></button>
     </div>` : "";
-  return `<div class="job-item" style="--c:${typeColor(j.jobType)}"><a class="job-card ${esc(j.status)}" href="#/job/${id}">
+  // สีแถบซ้าย: เลยวันกลับแล้ว = เขียว · อยู่ระหว่างวันไป-วันกลับของวันนี้ = เหลือง · อื่นๆ ใช้สีประเภทงาน (งานยกเลิก/เลื่อนไม่เปลี่ยนสี)
+  const td = today(), live = !["cancelled", "postponed"].includes(j.status);
+  const phase = !live ? "" : (j.endDate || j.startDate) < td ? "ph-done" : j.startDate <= td ? "ph-now" : "";
+  return `<div class="job-item ${phase}" style="--c:${typeColor(j.jobType)}"><a class="job-card ${esc(j.status)}" href="#/job/${id}">
     <div class="jc-date">${fmtRange(j.startDate, j.endDate)}${j.departTime ? ` · นัด ${esc(j.departTime)} น.` : ""}</div>
     <div class="jc-title"><span>${esc(tTitle(j))}</span>${j.status && j.status !== "planned" ? statusBadge(j.status) : ""}${docBadge(j)}</div>
     ${j.detail ? `<div class="jc-detail">${esc(j.detail)}</div>` : ""}
@@ -501,7 +504,7 @@ function renderJobList() {
   jf.page = Math.min(jf.page, pages);
   const slice = list.slice((jf.page - 1) * per, jf.page * per);
   $("#jobList").innerHTML = list.length
-    ? `<p class="muted small">พบ ${list.length} งาน</p><div class="cards">${slice.map(jobCard).join("")}</div>
+    ? `<p class="muted small">พบ ${list.length} งาน <span class="ph-legend"><i class="ph-dot done"></i>เสร็จแล้ว <i class="ph-dot now"></i>กำลังทำงานอยู่</span></p><div class="cards">${slice.map(jobCard).join("")}</div>
        ${pages > 1 ? `<div class="pager">${Array.from({ length: pages }, (_, i) => `<button class="btn sm ${i + 1 === jf.page ? "current" : ""}" data-p="${i + 1}">${i + 1}</button>`).join("")}</div>` : ""}`
     : `<div class="panel empty">ไม่พบงานตามเงื่อนไข</div>`;
   $$("[data-p]").forEach((b) => (b.onclick = () => { jf.page = +b.dataset.p; renderJobList(); window.scrollTo(0, 0); }));
