@@ -1,4 +1,4 @@
-﻿import { api, MODE } from "./data.js";
+import { api, MODE } from "./data.js";
 import { DRIVE_UPLOAD_URL } from "./config.js";
 import { PROVINCES, JOB_TYPES, LEGACY_JOB_TYPES, typeHiddenInList, typeColor, typeEmoji, STATUSES, TEAMS, ROLES, COURSES, TRAINING_STATUS, DETAIL_SNIPPETS, LEVELS, XP_EXCLUDE_TYPES, DEFAULT_JOB_TYPES, DEFAULT_SNIPPETS, applySettings, PHOTO_PHASES, MAX_PHOTOS, WASH_ITEMS, DEFAULT_WASH_ITEMS, CHEMICALS } from "./constants.js";
 
@@ -51,6 +51,8 @@ const ICON = {
   edit: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4z"/><path d="M13.5 6.5l4 4"/></svg>`,
   trash: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/></svg>`,
   warn: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l10 18H2L12 3z"/><path d="M12 10v5M12 18v.5"/></svg>`,
+  sheet: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h9l4 4v14H6V3z"/><path d="M14 3v5h5M9 12h7M9 15.5h7M9 19h7"/></svg>`,
+  pdf: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h9l4 4v14H6V3z"/><path d="M14 3v5h5M9 16h6M9 12.5h6"/></svg>`,
   check: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>`,
 };
 // กล่องยืนยัน — opts.danger = หน้าต่างสีแดงสำหรับการลบ (ปุ่มใหญ่ กดง่ายบนมือถือ)
@@ -141,7 +143,7 @@ function scheduleRefresh() { clearTimeout(refreshTimer); refreshTimer = setTimeo
 function refreshView() {
   if (!state.user) return;
   const h = location.hash || "#/calendar", ae = document.activeElement;
-  const editing = /^#\/job\/new$|\/edit$|\/report$|^#\/employee\/new$|^#\/import$|^#\/settings$/.test(h);
+  const editing = /^#\/job\/new$|\/edit$|\/report$|^#\/employee\/new$|^#\/import$|^#\/settings$|^#\/export$/.test(h);
   const typing = ae && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName) && view.contains(ae);
   if (editing || typing || !$("#modal").hidden) { dirty = !editing; return; }
   dirty = false;
@@ -346,6 +348,7 @@ const routes = [
   [/^#\/trainings$/, viewTrainings, "trainings"],
   [/^#\/users$/, viewUsers, "users"],
   [/^#\/import$/, viewImport, "users", "full"],
+  [/^#\/export$/, viewExport, "jobs", "full"],
   [/^#\/settings$/, viewSettings, "users"],
   [/^#\/audit$/, viewAudit, "users"],
 ];
@@ -427,7 +430,7 @@ const overlaps =(a, b) => a.startDate <= (b.endDate || b.startDate) && b.startDa
 const jf = { q: "", type: "", status: "", month: "", mine: false, page: 1, selMode: false, sel: new Set() };   // selMode = โหมดเลือกหลายงาน (เฉพาะแอดมิน)
 function viewJobs() {
   view.innerHTML = `
-    <div class="page-head"><h1>ข้อมูลรวม</h1><div class="actions">${can.admin() ? `<button type="button" class="btn big" id="selToggle" title="ติ๊กเลือกหลายงานแล้วเปลี่ยนประเภทงานทีเดียว">${ICON.check}เลือกหลายงาน</button>` : ""}${can.edit() ? `<a class="btn primary big" href="#/job/new">+ เพิ่มงาน</a>` : ""}</div></div>
+    <div class="page-head"><h1>ข้อมูลรวม</h1><div class="actions">${can.edit() ? `<a class="btn big" href="#/export" title="ออกรายงานเป็นไฟล์ PDF / Excel">${ICON.sheet}รายงาน PDF/Excel</a>` : ""}${can.admin() ? `<button type="button" class="btn big" id="selToggle" title="ติ๊กเลือกหลายงานแล้วเปลี่ยนประเภทงานทีเดียว">${ICON.check}เลือกหลายงาน</button>` : ""}${can.edit() ? `<a class="btn primary big" href="#/job/new">+ เพิ่มงาน</a>` : ""}</div></div>
     <div class="filters">
       <input id="fq" type="search" placeholder="ค้นหา ชื่องาน / รายละเอียด / เลขที่เอกสาร / ชื่อพนักงาน" value="${esc(jf.q)}">
       <select id="ftype"><option value="">ทุกประเภทงาน</option>${[...JOB_TYPES, ...LEGACY_JOB_TYPES].map((t) => opt(t.name, t.name, jf.type)).join("")}</select>
@@ -570,6 +573,204 @@ function renderJobList() {
     if (b.dataset.jc === "copy") copyJobText(j);
     else if (await deleteJob(j, b)) renderJobList();
   }));
+}
+
+/* ================================================================ รายงานงาน → PDF / Excel (แอดมิน + หัวหน้างาน) */
+const RPT_ORG = "บ.วีเอส เคม", RPT_TITLE = "รายงานสรุปการปฏิบัติงานภาคสนาม";
+const TH_M_FULL = ["มกราคม", "กุมภาพันธ์", "มีนาคม", "เมษายน", "พฤษภาคม", "มิถุนายน", "กรกฎาคม", "สิงหาคม", "กันยายน", "ตุลาคม", "พฤศจิกายน", "ธันวาคม"];
+const rx = { type: "", mode: "all", m1: "", m2: "", y1: "", y2: "", status: "", emp: "" };
+const fmtFull = (iso) => { if (!iso) return "-"; const [y, m, d] = iso.slice(0, 10).split("-").map(Number); return `${d} ${TH_M[m - 1]} ${y + 543}`; };
+const rangeFull = (s, e) => (!e || s === e ? fmtFull(s) : `${fmtFull(s)} – ${fmtFull(e)}`);
+const monthFull = (ym) => { const [y, m] = ym.split("-").map(Number); return `${TH_M_FULL[m - 1]} ${y + 543}`; };
+function rxRange() {
+  if (rx.mode === "month" && (rx.m1 || rx.m2)) {
+    const a = rx.m1 || rx.m2, b = rx.m2 || rx.m1, lo = a < b ? a : b, hi = a < b ? b : a, [y, m] = hi.split("-").map(Number);
+    return { from: lo + "-01", to: isoOf(new Date(y, m, 0)), label: lo === hi ? monthFull(lo) : `${monthFull(lo)} ถึง ${monthFull(hi)}` };
+  }
+  if (rx.mode === "year" && (rx.y1 || rx.y2)) {
+    const a = +(rx.y1 || rx.y2), b = +(rx.y2 || rx.y1), lo = Math.min(a, b), hi = Math.max(a, b);
+    return { from: `${lo}-01-01`, to: `${hi}-12-31`, label: lo === hi ? `ปี พ.ศ. ${lo + 543}` : `ปี พ.ศ. ${lo + 543} ถึง ${hi + 543}` };
+  }
+  return { from: "", to: "", label: "ทั้งหมด (ทุกช่วงเวลา)" };
+}
+function rxJobs() {
+  const { from, to } = rxRange();
+  return state.jobs.filter((j) => {
+    if (rx.type === "__none" ? j.jobType : rx.type && j.jobType !== rx.type) return false;
+    if (rx.status && (j.status || "planned") !== rx.status) return false;
+    if (rx.emp && !(j.employeeIds || []).includes(rx.emp)) return false;
+    if (from && (j.endDate || j.startDate) < from) return false;
+    if (to && j.startDate > to) return false;
+    return true;
+  }).sort((a, b) => a.startDate.localeCompare(b.startDate) || a.title.localeCompare(b.title));
+}
+function rxCrit() {
+  return [
+    ["ประเภทงาน", rx.type === "__none" ? "ไม่ระบุประเภท" : rx.type || "ทุกประเภทงาน"],
+    ["ช่วงเวลา", rxRange().label],
+    ["สถานะงาน", rx.status ? STATUSES[rx.status]?.label || rx.status : "ทุกสถานะ"],
+    ["พนักงาน", rx.emp ? empName(rx.emp) : "ทุกคน"],
+  ];
+}
+function rxRows(list) {
+  return list.map((j, i) => ({
+    no: i + 1, date: rangeFull(j.startDate, j.endDate), days: daysBetween(j.startDate, j.endDate), title: j.title || "-", type: j.jobType || "-",
+    province: j.province || "-", docNo: j.docNo || "-", staff: (j.employeeIds || []).map(empName).join(", ") || "-",
+    status: STATUSES[j.status || "planned"]?.label || "-", detail: j.detail || "",
+  }));
+}
+function rxSummary(rows) {
+  const m = new Map();
+  rows.forEach((r) => { const o = m.get(r.type) || { type: r.type, n: 0, days: 0 }; o.n++; o.days += r.days; m.set(r.type, o); });
+  return [...m.values()].sort((a, b) => b.n - a.n);
+}
+const RX_COLS = [["no", "ลำดับ"], ["date", "วันที่ปฏิบัติงาน"], ["days", "จำนวนวัน"], ["title", "ชื่องาน / ลูกค้า"], ["type", "ประเภทงาน"], ["province", "จังหวัด"], ["docNo", "เลขที่เอกสาร"], ["staff", "ผู้ปฏิบัติงาน"], ["status", "สถานะ"], ["detail", "รายละเอียดงาน"]];
+const rxStamp = () => { const d = new Date(); return `${fmtFull(isoOf(d))} เวลา ${pad(d.getHours())}:${pad(d.getMinutes())} น.`; };
+function rxDoc(list) {
+  const rows = rxRows(list), sum = rxSummary(rows), totalDays = rows.reduce((s, r) => s + r.days, 0);
+  return `<article class="rpt-doc">
+    <header class="rpt-head"><div class="rpt-org">${esc(RPT_ORG)}</div><h2>${esc(RPT_TITLE)}</h2></header>
+    <table class="rpt-crit">${rxCrit().map(([k, v]) => `<tr><th>${esc(k)}</th><td>${esc(v)}</td></tr>`).join("")}<tr><th>จำนวนงานทั้งสิ้น</th><td><b>${rows.length}</b> งาน (รวม ${totalDays} วันทำงาน)</td></tr></table>
+    ${rows.length ? `<h3>สรุปตามประเภทงาน</h3>
+    <table class="rpt-tbl rpt-sum"><thead><tr><th>ประเภทงาน</th><th class="c">จำนวนงาน</th><th class="c">รวมจำนวนวัน</th></tr></thead><tbody>
+      ${sum.map((s) => `<tr><td>${esc(s.type)}</td><td class="c">${s.n}</td><td class="c">${s.days}</td></tr>`).join("")}
+      <tr class="tot"><td>รวมทั้งสิ้น</td><td class="c">${rows.length}</td><td class="c">${totalDays}</td></tr></tbody></table>
+    <h3>รายละเอียดงาน</h3>
+    <table class="rpt-tbl rpt-list"><thead><tr>${RX_COLS.map(([k, t]) => `<th class="${k === "no" || k === "days" ? "c" : ""}">${t}</th>`).join("")}</tr></thead><tbody>
+      ${rows.map((r) => `<tr>${RX_COLS.map(([k]) => `<td class="${k === "no" || k === "days" ? "c" : ""}">${esc(r[k])}</td>`).join("")}</tr>`).join("")}</tbody></table>`
+      : `<p class="rpt-empty">ไม่พบงานตามเงื่อนไขที่เลือก</p>`}
+    <footer class="rpt-foot">ออกรายงานเมื่อ ${esc(rxStamp())} · ผู้ออกรายงาน: ${esc(state.user.name)}<br>เอกสารนี้จัดทำจากระบบ MTVSCHEM SCH</footer>
+  </article>`;
+}
+function viewExport() {
+  if (!can.edit()) return denied();
+  const years = state.jobs.map((j) => +j.startDate.slice(0, 4)), thisY = new Date().getFullYear();
+  const y0 = Math.min(thisY, ...years), y9 = Math.max(thisY, ...years);
+  const yopt = (sel) => Array.from({ length: y9 - y0 + 1 }, (_, i) => y9 - i).map((y) => opt(y, `พ.ศ. ${y + 543}`, sel)).join("");
+  const types = [...JOB_TYPES, ...LEGACY_JOB_TYPES];
+  view.innerHTML = `
+    <a class="back no-print" href="#/jobs">← กลับ</a>
+    <div class="page-head no-print"><h1>รายงานงาน (PDF / Excel)</h1></div>
+    <section class="panel rpt-filters no-print">
+      <div class="rpt-grid">
+        <label>ประเภทงาน<select id="rxType"><option value="">ทุกประเภทงาน</option>${types.map((t) => opt(t.name, t.name, rx.type)).join("")}<option value="__none" ${rx.type === "__none" ? "selected" : ""}>ไม่ระบุประเภท</option></select></label>
+        <label>ช่วงเวลา<select id="rxMode"><option value="all" ${rx.mode === "all" ? "selected" : ""}>ทั้งหมด</option><option value="month" ${rx.mode === "month" ? "selected" : ""}>เลือกเป็นเดือน</option><option value="year" ${rx.mode === "year" ? "selected" : ""}>เลือกเป็นปี</option></select></label>
+        <label class="rx-m" ${rx.mode === "month" ? "" : "hidden"}>ตั้งแต่เดือน<input type="month" id="rxM1" value="${esc(rx.m1)}"></label>
+        <label class="rx-m" ${rx.mode === "month" ? "" : "hidden"}>ถึงเดือน<input type="month" id="rxM2" value="${esc(rx.m2)}"></label>
+        <label class="rx-y" ${rx.mode === "year" ? "" : "hidden"}>ตั้งแต่ปี<select id="rxY1">${yopt(rx.y1)}</select></label>
+        <label class="rx-y" ${rx.mode === "year" ? "" : "hidden"}>ถึงปี<select id="rxY2">${yopt(rx.y2)}</select></label>
+        <label>สถานะงาน<select id="rxStatus"><option value="">ทุกสถานะ</option>${Object.entries(STATUSES).map(([k, s]) => opt(k, s.label, rx.status)).join("")}</select></label>
+        <label>พนักงาน<select id="rxEmp"><option value="">ทุกคน</option>${[...state.employees].sort((a, b) => a.name.localeCompare(b.name, "th")).map((e) => opt(e.id, e.name, rx.emp)).join("")}</select></label>
+      </div>
+      <div class="rpt-quick"><span class="muted small">เลือกด่วน:</span><button type="button" class="btn sm" data-q="month">เดือนนี้</button><button type="button" class="btn sm" data-q="year">ปีนี้</button><button type="button" class="btn sm" data-q="all">ทั้งหมด</button></div>
+      <div class="rpt-actions">
+        <button type="button" class="btn big primary" id="rxXlsx">${ICON.sheet}ดาวน์โหลด Excel</button>
+        <button type="button" class="btn big" id="rxPdf">${ICON.pdf}บันทึกเป็น PDF</button>
+      </div>
+      <p class="muted small" id="rxHint">กด "บันทึกเป็น PDF" แล้วเลือกปลายทางเป็น "บันทึกเป็น PDF" (Save as PDF) ในหน้าต่างพิมพ์ — ระบบตั้งกระดาษ A4 แนวนอนให้แล้ว · รายงานนี้รวมทุกประเภทงาน แม้ประเภทที่ซ่อนจากข้อมูลรวม</p>
+    </section>
+    <div id="rxOut"></div>`;
+  const draw = () => { $("#rxOut").innerHTML = rxDoc(rxJobs()); };
+  const sync = () => {
+    $$(".rx-m").forEach((e) => (e.hidden = rx.mode !== "month")); $$(".rx-y").forEach((e) => (e.hidden = rx.mode !== "year"));
+    $("#rxMode").value = rx.mode; $("#rxM1").value = rx.m1; $("#rxM2").value = rx.m2; $("#rxY1").value = rx.y1; $("#rxY2").value = rx.y2;
+  };
+  const nowM = isoOf(new Date()).slice(0, 7);
+  const setMode = (mode) => {
+    rx.mode = mode;
+    if (mode === "month" && !rx.m1) rx.m1 = rx.m2 = nowM;
+    if (mode === "year" && !rx.y1) rx.y1 = rx.y2 = String(thisY);
+    sync(); draw();
+  };
+  if (rx.mode === "month" && !rx.m1) rx.m1 = rx.m2 = nowM;
+  if (rx.mode === "year" && !rx.y1) rx.y1 = rx.y2 = String(thisY);
+  sync();
+  $("#rxType").onchange = (e) => { rx.type = e.target.value; draw(); };
+  $("#rxMode").onchange = (e) => setMode(e.target.value);
+  $("#rxM1").onchange = (e) => { rx.m1 = e.target.value; draw(); };
+  $("#rxM2").onchange = (e) => { rx.m2 = e.target.value; draw(); };
+  $("#rxY1").onchange = (e) => { rx.y1 = e.target.value; draw(); };
+  $("#rxY2").onchange = (e) => { rx.y2 = e.target.value; draw(); };
+  $("#rxStatus").onchange = (e) => { rx.status = e.target.value; draw(); };
+  $("#rxEmp").onchange = (e) => { rx.emp = e.target.value; draw(); };
+  $$("[data-q]").forEach((b) => (b.onclick = () => { if (b.dataset.q === "month") { rx.m1 = rx.m2 = nowM; } if (b.dataset.q === "year") { rx.y1 = rx.y2 = String(thisY); } setMode(b.dataset.q === "all" ? "all" : b.dataset.q); }));
+  $("#rxPdf").onclick = () => {
+    const old = document.title; document.title = `รายงานงาน_${isoOf(new Date())}`;
+    const back = () => { document.title = old; window.removeEventListener("afterprint", back); };
+    window.addEventListener("afterprint", back); setTimeout(back, 60000);
+    window.print();
+  };
+  $("#rxXlsx").onclick = (e) => busy(e.currentTarget, async () => {
+    const wb = await rxWorkbook(rxJobs());
+    const buf = await wb.xlsx.writeBuffer();
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([buf], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
+    a.download = `รายงานงาน_${isoOf(new Date())}.xlsx`; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+    toast("ดาวน์โหลดไฟล์ Excel แล้ว");
+  });
+  draw();
+}
+function loadExcelJs() {
+  if (window.ExcelJS) return Promise.resolve();
+  return new Promise((res, rej) => {
+    const s = document.createElement("script");
+    s.src = "https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js";
+    s.onload = res; s.onerror = () => rej(new Error("โหลดตัวสร้างไฟล์ Excel ไม่ได้ ตรวจสอบอินเทอร์เน็ต"));
+    document.head.appendChild(s);
+  });
+}
+async function rxWorkbook(list) {
+  await loadExcelJs();
+  const rows = rxRows(list), sum = rxSummary(rows), totalDays = rows.reduce((s, r) => s + r.days, 0);
+  const wb = new window.ExcelJS.Workbook();
+  wb.creator = state.user.name; wb.created = new Date(); wb.title = RPT_TITLE;
+  const NAVY = "FF1F3A5F", PALE = "FFF1F5FB", font = (o = {}) => ({ name: "Tahoma", size: 10, ...o });
+  const thin = { style: "thin", color: { argb: "FF9AA7BC" } }, box = { top: thin, left: thin, bottom: thin, right: thin };
+  const ws = wb.addWorksheet("รายงานงาน", { views: [{ state: "frozen", ySplit: 9 }] });
+  const widths = [8, 27, 10, 36, 26, 17, 18, 42, 13, 54];
+  ws.columns = widths.map((w) => ({ width: w }));
+  const last = widths.length;
+  const banner = (r, text, o) => { ws.mergeCells(r, 1, r, last); const c = ws.getCell(r, 1); c.value = text; c.font = font(o.font); c.alignment = { horizontal: o.align || "left", vertical: "middle" }; if (o.h) ws.getRow(r).height = o.h; };
+  banner(1, RPT_ORG, { font: { size: 13, bold: true, color: { argb: NAVY } }, align: "center", h: 22 });
+  banner(2, RPT_TITLE, { font: { size: 17, bold: true, color: { argb: NAVY } }, align: "center", h: 30 });
+  const crit = rxCrit();
+  banner(3, `ประเภทงาน: ${crit[0][1]}     ช่วงเวลา: ${crit[1][1]}`, { font: { size: 10.5 }, h: 18 });
+  banner(4, `สถานะงาน: ${crit[2][1]}     พนักงาน: ${crit[3][1]}`, { font: { size: 10.5 }, h: 18 });
+  banner(5, `จำนวนงานทั้งสิ้น ${rows.length} งาน (รวม ${totalDays} วันทำงาน)`, { font: { size: 10.5, bold: true }, h: 18 });
+  banner(6, `ออกรายงานเมื่อ ${rxStamp()}  ·  ผู้ออกรายงาน: ${state.user.name}`, { font: { size: 9, color: { argb: "FF5B6678" } }, h: 16 });
+  for (let c = 1; c <= last; c++) ws.getCell(7, c).border = { top: { style: "medium", color: { argb: NAVY } } };
+  ws.getRow(8).height = 6;
+  const hr = ws.getRow(9); hr.height = 26;
+  RX_COLS.forEach(([, t], i) => { const c = hr.getCell(i + 1); c.value = t; c.font = font({ bold: true, color: { argb: "FFFFFFFF" } }); c.fill = { type: "pattern", pattern: "solid", fgColor: { argb: NAVY } }; c.alignment = { horizontal: "center", vertical: "middle", wrapText: true }; c.border = box; });
+  rows.forEach((r, ri) => {
+    const row = ws.getRow(10 + ri);
+    RX_COLS.forEach(([k], i) => {
+      const c = row.getCell(i + 1); c.value = r[k]; c.font = font(); c.border = box;
+      c.alignment = { vertical: "top", wrapText: true, horizontal: k === "no" || k === "days" || k === "status" ? "center" : "left" };
+      if (ri % 2) c.fill = { type: "pattern", pattern: "solid", fgColor: { argb: PALE } };
+    });
+  });
+  const endRow = 9 + rows.length;
+  if (rows.length) ws.autoFilter = { from: { row: 9, column: 1 }, to: { row: endRow, column: last } };
+  const tr = ws.getRow(endRow + 1);
+  ws.mergeCells(endRow + 1, 1, endRow + 1, 2);
+  tr.getCell(1).value = "รวมทั้งสิ้น"; tr.getCell(3).value = totalDays; tr.getCell(4).value = `${rows.length} งาน`;
+  for (let c = 1; c <= last; c++) { const x = tr.getCell(c); x.font = font({ bold: true }); x.border = box; x.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFDCE6F5" } }; x.alignment = { horizontal: c === 1 || c === 3 ? "center" : "left", vertical: "middle" }; }
+  ws.pageSetup = { paperSize: 9, orientation: "landscape", fitToPage: true, fitToWidth: 1, fitToHeight: 0, margins: { left: 0.4, right: 0.4, top: 0.6, bottom: 0.7, header: 0.3, footer: 0.3 }, printTitlesRow: "9:9" };
+  ws.headerFooter = { oddFooter: `&L${RPT_ORG}&Cหน้า &P / &N&R&D` };
+  // ชีตสรุปตามประเภท
+  const s2 = wb.addWorksheet("สรุปตามประเภทงาน");
+  s2.columns = [{ width: 8 }, { width: 44 }, { width: 16 }, { width: 18 }];
+  s2.mergeCells("A1:D1"); s2.getCell("A1").value = RPT_ORG; s2.getCell("A1").font = font({ size: 13, bold: true, color: { argb: NAVY } }); s2.getCell("A1").alignment = { horizontal: "center" };
+  s2.mergeCells("A2:D2"); s2.getCell("A2").value = "สรุปจำนวนงานตามประเภทงาน"; s2.getCell("A2").font = font({ size: 15, bold: true, color: { argb: NAVY } }); s2.getCell("A2").alignment = { horizontal: "center" };
+  s2.mergeCells("A3:D3"); s2.getCell("A3").value = `ช่วงเวลา: ${crit[1][1]}`; s2.getCell("A3").font = font({ size: 10.5 }); s2.getCell("A3").alignment = { horizontal: "center" };
+  ["ลำดับ", "ประเภทงาน", "จำนวนงาน", "รวมจำนวนวัน"].forEach((t, i) => { const c = s2.getCell(5, i + 1); c.value = t; c.font = font({ bold: true, color: { argb: "FFFFFFFF" } }); c.fill = { type: "pattern", pattern: "solid", fgColor: { argb: NAVY } }; c.alignment = { horizontal: "center", vertical: "middle" }; c.border = box; });
+  sum.forEach((s, i) => [i + 1, s.type, s.n, s.days].forEach((v, k) => { const c = s2.getCell(6 + i, k + 1); c.value = v; c.font = font(); c.border = box; c.alignment = { horizontal: k === 1 ? "left" : "center" }; }));
+  const sr = 6 + sum.length;
+  ["", "รวมทั้งสิ้น", rows.length, totalDays].forEach((v, k) => { const c = s2.getCell(sr, k + 1); c.value = v; c.font = font({ bold: true }); c.border = box; c.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFDCE6F5" } }; c.alignment = { horizontal: k === 1 ? "left" : "center" }; });
+  s2.pageSetup = { paperSize: 9, orientation: "portrait", fitToPage: true, fitToWidth: 1, fitToHeight: 0 };
+  return wb;
 }
 
 /* ================================================================ 2) แผนงาน (ปฏิทิน) */
