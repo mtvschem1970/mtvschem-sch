@@ -593,3 +593,7 @@ html[data-theme="dark"] .ia.copy:hover, html[data-theme="dark"] .ia.edit:hover, 
   .rpt-tbl thead th, .rpt-tbl tr.tot td, .rpt-tbl tbody tr:nth-child(even), .rpt-head { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   .rpt-doc h3 { break-after: avoid; }
 }
+
+.bk-f { display: grid; gap: .25rem; font-weight: 600; font-size: .92rem; margin: .7rem 0; }
+.bk-f input, .bk-f select { min-height: 46px; }
+.bk-names { margin: -.3rem 0 .6rem; }

@@ -514,41 +514,64 @@ function renderSelBar(list) {
   if ($("#selToggle")) $("#selToggle").lastChild.textContent = on ? "ออกจากโหมดเลือก" : "เลือกหลายงาน";
   bar.hidden = !on;
   if (!on) { bar.innerHTML = ""; return; }
-  const keep = $("#selType", bar)?.value ?? "__";
   const n = jf.sel.size;
   bar.innerHTML = `<div class="sel-info"><b>เลือกแล้ว ${n} งาน</b>
       <button type="button" class="btn sm" data-sa>เลือกทั้งหมด ${list.length} งานที่แสดง</button>
       <button type="button" class="btn sm" data-sc ${n ? "" : "disabled"}>ล้าง</button></div>
-    <div class="sel-do"><select id="selType" aria-label="ประเภทงานใหม่"><option value="__">— เลือกประเภทงานใหม่ —</option>${JOB_TYPES.map((t) => opt(t.name, `${t.emoji ? t.emoji + " " : ""}${t.name}`, keep)).join("")}<option value="" ${keep === "" ? "selected" : ""}>(ไม่ระบุประเภท)</option></select>
-      <button type="button" class="btn primary big" data-sgo>เปลี่ยนประเภท</button></div>`;
+    <div class="sel-do"><button type="button" class="btn primary big" data-sgo ${n ? "" : "disabled"}>${ICON.edit}แก้ไข ${n} งานที่เลือก</button></div>`;
   $("[data-sa]", bar).onclick = () => { list.forEach((j) => jf.sel.add(j.id)); renderJobList(); };
   $("[data-sc]", bar).onclick = () => { jf.sel.clear(); renderJobList(); };
-  $("[data-sgo]", bar).onclick = (e) => applyBulkType(e.currentTarget, $("#selType", bar).value);
+  $("[data-sgo]", bar).onclick = () => openBulkEdit();
 }
-async function applyBulkType(btn, type) {
-  if (!can.admin()) return;
-  if (type === "__") return toast("เลือกประเภทงานใหม่ก่อน", "error");
-  const jobs = [...jf.sel].map(findJob).filter((j) => j && (j.jobType || "") !== type);
-  if (!jf.sel.size) return toast("ยังไม่ได้ติ๊กเลือกงาน", "error");
-  if (!jobs.length) return toast("งานที่เลือกเป็นประเภทนี้อยู่แล้ว");
-  if (!(await confirmBox(`เปลี่ยนประเภทงาน ${jobs.length} งาน เป็น "${type || "ไม่ระบุประเภท"}" ?`, "เปลี่ยนเลย"))) return;
-  await busy(btn, async () => {
+// หน้าต่างแก้ไขหลายงาน: ช่องไหนเว้นว่าง = ไม่เปลี่ยนค่านั้น
+function openBulkEdit() {
+  if (!can.admin() || !jf.sel.size) return;
+  const jobs = [...jf.sel].map(findJob).filter(Boolean);
+  const names = [...new Set(jobs.map((j) => j.title))];
+  const c = openModal(`<h2>แก้ไข ${jobs.length} งานที่เลือก</h2>
+    <p class="muted small">กรอกเฉพาะช่องที่ต้องการเปลี่ยน ช่องที่เว้นว่างจะไม่ถูกแก้ไข</p>
+    <label class="bk-f">ชื่องาน / ลูกค้า (ใช้ชื่อเดียวกันทั้งหมด)<input id="bkTitle" type="text" placeholder="เช่น ไทยอโกร" autocomplete="off"></label>
+    ${names.length > 1 ? `<p class="muted small bk-names">ชื่อที่พบในงานที่เลือก: ${names.slice(0, 8).map(esc).join(" · ")}${names.length > 8 ? " …" : ""}</p>` : ""}
+    <label class="bk-f">ประเภทงาน<select id="bkType"><option value="__">— ไม่เปลี่ยน —</option>${JOB_TYPES.map((t) => opt(t.name, `${t.emoji ? t.emoji + " " : ""}${t.name}`, "")).join("")}<option value="">(ไม่ระบุประเภท)</option></select></label>
+    <label class="bk-f">จังหวัด<select id="bkProv"><option value="__">— ไม่เปลี่ยน —</option>${PROVINCES.map((p) => opt(p, p, "")).join("")}</select></label>
+    <label class="bk-f">เลขที่เอกสาร / หมายเลขงาน<input id="bkDoc" type="text" placeholder="เว้นว่าง = ไม่เปลี่ยน" autocomplete="off"></label>
+    <div class="form-actions"><button type="button" class="btn ghost" data-x>ยกเลิก</button><button type="button" class="btn primary big" data-ok>บันทึกการแก้ไข</button></div>`);
+  $("[data-x]", c).onclick = closeModal;
+  $("[data-ok]", c).onclick = async () => {
+    const title = $("#bkTitle", c).value.trim(), type = $("#bkType", c).value, prov = $("#bkProv", c).value, doc = $("#bkDoc", c).value.trim();
+    const patch = {};
+    if (title) patch.title = title;
+    if (type !== "__") patch.jobType = type;
+    if (prov !== "__") patch.province = prov;
+    if (doc) patch.docNo = doc;
+    const keys = Object.keys(patch);
+    if (!keys.length) return toast("ยังไม่ได้กรอกอะไรที่จะเปลี่ยน", "error");
+    const todo = jobs.filter((j) => keys.some((k) => (j[k] || "") !== patch[k]));
+    if (!todo.length) { closeModal(); return toast("งานที่เลือกมีค่าตรงกับที่กรอกอยู่แล้ว"); }
+    const lbl = { title: "ชื่องาน", jobType: "ประเภทงาน", province: "จังหวัด", docNo: "เลขที่เอกสาร" };
+    const sum = keys.map((k) => `${lbl[k]} → "${patch[k] || "ไม่ระบุ"}"`).join(" · ");
+    closeModal();
+    if (!(await confirmBox(`แก้ไข ${todo.length} งาน: ${sum}`, "ยืนยันแก้ไข"))) return;
+    await applyBulkEdit(todo, patch);
+  };
+  $("#bkTitle", c).focus();
+}
+async function applyBulkEdit(jobs, patch) {
+  await busy(document.body, async () => {
     let done = 0, fail = 0, i = 0;
     const worker = async () => {
       while (i < jobs.length) {
         const j = jobs[i++];
-        try { await saveJob(j.id, { jobType: type }); done++; } catch (e) { console.error(e); fail++; }
-        btn.textContent = `กำลังบันทึก ${done + fail}/${jobs.length}`;
+        try { await saveJob(j.id, { ...patch }); done++; } catch (e) { console.error(e); fail++; }
+        toast(`กำลังบันทึก ${done + fail}/${jobs.length}`);
       }
     };
     await Promise.all(Array.from({ length: Math.min(6, jobs.length) }, worker));
-    toast(fail ? `เปลี่ยนแล้ว ${done} งาน · ไม่สำเร็จ ${fail} งาน` : `เปลี่ยนประเภทแล้ว ${done} งาน`, fail ? "error" : "");
+    toast(fail ? `แก้ไขแล้ว ${done} งาน · ไม่สำเร็จ ${fail} งาน` : `แก้ไขแล้ว ${done} งาน`, fail ? "error" : "");
     jf.sel.clear();
     renderJobList();
   });
-  btn.textContent = "เปลี่ยนประเภท";
-}
-function renderJobList() {
+}function renderJobList() {
   renderOldNote();
   const list = filteredJobs(), per = 20, pages = Math.max(1, Math.ceil(list.length / per));
   jf.page = Math.min(jf.page, pages);
