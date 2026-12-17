@@ -528,3 +528,29 @@ html[data-theme="dark"] .ia.copy:hover, html[data-theme="dark"] .ia.edit:hover, 
 .ph-dot { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: .3rem; }
 .ph-dot.done { background: #2e9e5b; }
 .ph-dot.now { background: #f2b705; }
+
+/* ---- โหมดเลือกหลายงาน (แอดมิน) ---- */
+.btn svg { width: 1.1em; height: 1.1em; }
+#selToggle.on { background: var(--primary, #1d4ed8); color: #fff; border-color: transparent; }
+.sel-wrap { padding: 0 1rem; display: flex; align-items: center; }
+.sel-mark { width: 34px; height: 34px; border-radius: 9px; border: 2px solid var(--line, #b6c0d1); background: var(--card); display: grid; place-items: center; }
+.sel-mark svg { width: 22px; height: 22px; fill: none; stroke: #fff; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; opacity: 0; }
+.job-item.selecting { cursor: pointer; }
+.job-item.selecting .job-card { pointer-events: none; }
+.job-item.picked { outline: 3px solid #2563eb; outline-offset: -3px; background: rgba(37, 99, 235, .10); }
+.job-item.picked .sel-mark { background: #2563eb; border-color: #2563eb; }
+.job-item.picked .sel-mark svg { opacity: 1; }
+.sel-bar { position: sticky; bottom: 0; z-index: 30; margin-top: 1rem; display: flex; flex-wrap: wrap; gap: .6rem 1rem; align-items: center; justify-content: space-between; padding: .8rem 1rem calc(.8rem + env(safe-area-inset-bottom)); background: var(--card); border-top: 3px solid #2563eb; box-shadow: 0 -6px 18px rgba(0, 0, 0, .18); border-radius: 12px 12px 0 0; }
+.sel-bar[hidden] { display: none; }
+.sel-info, .sel-do { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.sel-do select { min-height: 46px; max-width: 100%; }
+@media (max-width: 760px) {
+  .sel-wrap { padding: 0 1rem .8rem; justify-content: flex-end; grid-column: 1 / -1; }
+  .sel-info, .sel-do { width: 100%; }
+  .sel-do select { flex: 1 1 100%; }
+  .sel-do .btn { flex: 1 1 100%; min-height: 48px; }
+}
+@media (max-width: 760px) {
+  .sel-bar { bottom: calc(61px + env(safe-area-inset-bottom)); padding-bottom: .8rem; border-radius: 12px; max-height: 60vh; }
+  body:has(.sel-bar:not([hidden])) .fab { display: none; }
+}

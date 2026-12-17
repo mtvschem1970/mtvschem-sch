@@ -51,6 +51,7 @@ const ICON = {
   edit: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4z"/><path d="M13.5 6.5l4 4"/></svg>`,
   trash: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/></svg>`,
   warn: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l10 18H2L12 3z"/><path d="M12 10v5M12 18v.5"/></svg>`,
+  check: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>`,
 };
 // กล่องยืนยัน — opts.danger = หน้าต่างสีแดงสำหรับการลบ (ปุ่มใหญ่ กดง่ายบนมือถือ)
 function confirmBox(msg, okLabel = "ยืนยัน", opts = {}) {
@@ -423,10 +424,10 @@ const spanNote = (j, eid) => {
 const overlaps =(a, b) => a.startDate <= (b.endDate || b.startDate) && b.startDate <= (a.endDate || a.startDate);
 
 /* ================================================================ 1) ข้อมูลรวม */
-const jf = { q: "", type: "", status: "", month: "", mine: false, page: 1 };
+const jf = { q: "", type: "", status: "", month: "", mine: false, page: 1, selMode: false, sel: new Set() };   // selMode = โหมดเลือกหลายงาน (เฉพาะแอดมิน)
 function viewJobs() {
   view.innerHTML = `
-    <div class="page-head"><h1>ข้อมูลรวม</h1>${can.edit() ? `<a class="btn primary" href="#/job/new">+ เพิ่มงาน</a>` : ""}</div>
+    <div class="page-head"><h1>ข้อมูลรวม</h1><div class="actions">${can.admin() ? `<button type="button" class="btn big" id="selToggle" title="ติ๊กเลือกหลายงานแล้วเปลี่ยนประเภทงานทีเดียว">${ICON.check}เลือกหลายงาน</button>` : ""}${can.edit() ? `<a class="btn primary big" href="#/job/new">+ เพิ่มงาน</a>` : ""}</div></div>
     <div class="filters">
       <input id="fq" type="search" placeholder="ค้นหา ชื่องาน / รายละเอียด / เลขที่เอกสาร / ชื่อพนักงาน" value="${esc(jf.q)}">
       <select id="ftype"><option value="">ทุกประเภทงาน</option>${[...JOB_TYPES, ...LEGACY_JOB_TYPES].map((t) => opt(t.name, t.name, jf.type)).join("")}</select>
@@ -435,7 +436,10 @@ function viewJobs() {
       ${state.user.employeeId ? `<label class="chk"><input type="checkbox" id="fmine" ${jf.mine ? "checked" : ""}> งานของฉัน</label>` : "<span></span>"}
     </div>
     <div id="oldNote"></div>
-    <div id="jobList"></div>`;
+    <div id="jobList"></div>
+    <div id="selBar" class="sel-bar" hidden></div>`;
+  if (!can.admin()) { jf.selMode = false; jf.sel.clear(); }
+  $("#selToggle")?.addEventListener("click", () => { jf.selMode = !jf.selMode; jf.sel.clear(); renderJobList(); });
   const upd = (k, v) => { jf[k] = v; jf.page = 1; renderJobList(); };
   // ค้นหา หรือเลือกเดือนที่เก่ากว่า 1 ปี → โหลดประวัติเก่าเพิ่ม (ครั้งเดียวต่อรอบการเปิดเว็บ)
   const needOld = () => jf.q.trim() || (jf.month && jf.month < state.jobsCutoff.slice(0, 7));
@@ -476,7 +480,8 @@ function filteredJobs() {
 function jobCard(j) {
   const n = (j.employeeIds || []).length, id = esc(j.id);
   // ปุ่ม คัดลอก/แก้ไข/ลบ เห็นเฉพาะผู้ดูแลระบบและหัวหน้างาน
-  const acts = can.edit() ? `<div class="jc-actions">
+  const sel = jf.selMode && can.admin();
+  const acts = sel ? `<div class="sel-wrap"><span class="sel-mark" aria-hidden="true">${ICON.check}</span></div>` : can.edit() ? `<div class="jc-actions">
       <button type="button" class="ia copy" data-jc="copy" data-id="${id}" title="คัดลอกไปวางใน LINE" aria-label="คัดลอกไปวางใน LINE">${ICON.copy}<span class="lbl">คัดลอก</span></button>
       <a class="ia edit" href="#/job/${id}/edit" title="แก้ไข" aria-label="แก้ไข">${ICON.edit}<span class="lbl">แก้ไข</span></a>
       <button type="button" class="ia del" data-jc="del" data-id="${id}" title="ลบ" aria-label="ลบ">${ICON.trash}<span class="lbl">ลบ</span></button>
@@ -484,7 +489,7 @@ function jobCard(j) {
   // แถบสถานะบนหัวการ์ด: เลยวันกลับแล้ว = เขียว · อยู่ระหว่างวันไป-วันกลับของวันนี้ = เหลือง (ขอบซ้ายยังเป็นสีประเภทงานเหมือนเดิม; งานยกเลิก/เลื่อนไม่มีแถบ)
   const td = today(), live = !["cancelled", "postponed"].includes(j.status);
   const phase = !live ? "" : (j.endDate || j.startDate) < td ? "ph-done" : j.startDate <= td ? "ph-now" : "";
-  return `<div class="job-item ${phase}" style="--c:${typeColor(j.jobType)}">${phase ? `<div class="ph-band">${phase === "ph-done" ? "เสร็จแล้ว" : "กำลังทำงานอยู่"}</div>` : ""}<a class="job-card ${esc(j.status)}" href="#/job/${id}">
+  return `<div class="job-item ${phase}${sel ? " selecting" : ""}${sel && jf.sel.has(j.id) ? " picked" : ""}" data-id="${id}" style="--c:${typeColor(j.jobType)}">${phase ? `<div class="ph-band">${phase === "ph-done" ? "เสร็จแล้ว" : "กำลังทำงานอยู่"}</div>` : ""}<a class="job-card ${esc(j.status)}" href="#/job/${id}">
     <div class="jc-date">${fmtRange(j.startDate, j.endDate)}${j.departTime ? ` · นัด ${esc(j.departTime)} น.` : ""}</div>
     <div class="jc-title"><span>${esc(tTitle(j))}</span>${j.status && j.status !== "planned" ? statusBadge(j.status) : ""}${docBadge(j)}</div>
     ${j.detail ? `<div class="jc-detail">${esc(j.detail)}</div>` : ""}
@@ -498,6 +503,48 @@ function renderOldNote() {
     : `<p class="muted small">แสดงงานย้อนหลัง 1 ปีและงานล่วงหน้า · <button type="button" class="btn sm" id="loadOldBtn">โหลดงานเก่าทั้งหมด</button></p>`;
   $("#loadOldBtn")?.addEventListener("click", () => window.__loadOldJobs && window.__loadOldJobs());
 }
+/* แถบเครื่องมือเลือกหลายงาน (แอดมินเท่านั้น): เลือกงาน → เลือกประเภทใหม่ → เปลี่ยนทีเดียว */
+function renderSelBar(list) {
+  const bar = $("#selBar"); if (!bar) return;
+  const on = jf.selMode && can.admin();
+  $("#selToggle")?.classList.toggle("on", on);
+  if ($("#selToggle")) $("#selToggle").lastChild.textContent = on ? "ออกจากโหมดเลือก" : "เลือกหลายงาน";
+  bar.hidden = !on;
+  if (!on) { bar.innerHTML = ""; return; }
+  const keep = $("#selType", bar)?.value ?? "__";
+  const n = jf.sel.size;
+  bar.innerHTML = `<div class="sel-info"><b>เลือกแล้ว ${n} งาน</b>
+      <button type="button" class="btn sm" data-sa>เลือกทั้งหมด ${list.length} งานที่แสดง</button>
+      <button type="button" class="btn sm" data-sc ${n ? "" : "disabled"}>ล้าง</button></div>
+    <div class="sel-do"><select id="selType" aria-label="ประเภทงานใหม่"><option value="__">— เลือกประเภทงานใหม่ —</option>${JOB_TYPES.map((t) => opt(t.name, `${t.emoji ? t.emoji + " " : ""}${t.name}`, keep)).join("")}<option value="" ${keep === "" ? "selected" : ""}>(ไม่ระบุประเภท)</option></select>
+      <button type="button" class="btn primary big" data-sgo>เปลี่ยนประเภท</button></div>`;
+  $("[data-sa]", bar).onclick = () => { list.forEach((j) => jf.sel.add(j.id)); renderJobList(); };
+  $("[data-sc]", bar).onclick = () => { jf.sel.clear(); renderJobList(); };
+  $("[data-sgo]", bar).onclick = (e) => applyBulkType(e.currentTarget, $("#selType", bar).value);
+}
+async function applyBulkType(btn, type) {
+  if (!can.admin()) return;
+  if (type === "__") return toast("เลือกประเภทงานใหม่ก่อน", "error");
+  const jobs = [...jf.sel].map(findJob).filter((j) => j && (j.jobType || "") !== type);
+  if (!jf.sel.size) return toast("ยังไม่ได้ติ๊กเลือกงาน", "error");
+  if (!jobs.length) return toast("งานที่เลือกเป็นประเภทนี้อยู่แล้ว");
+  if (!(await confirmBox(`เปลี่ยนประเภทงาน ${jobs.length} งาน เป็น "${type || "ไม่ระบุประเภท"}" ?`, "เปลี่ยนเลย"))) return;
+  await busy(btn, async () => {
+    let done = 0, fail = 0, i = 0;
+    const worker = async () => {
+      while (i < jobs.length) {
+        const j = jobs[i++];
+        try { await saveJob(j.id, { jobType: type }); done++; } catch (e) { console.error(e); fail++; }
+        btn.textContent = `กำลังบันทึก ${done + fail}/${jobs.length}`;
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(6, jobs.length) }, worker));
+    toast(fail ? `เปลี่ยนแล้ว ${done} งาน · ไม่สำเร็จ ${fail} งาน` : `เปลี่ยนประเภทแล้ว ${done} งาน`, fail ? "error" : "");
+    jf.sel.clear();
+    renderJobList();
+  });
+  btn.textContent = "เปลี่ยนประเภท";
+}
 function renderJobList() {
   renderOldNote();
   const list = filteredJobs(), per = 20, pages = Math.max(1, Math.ceil(list.length / per));
@@ -508,6 +555,14 @@ function renderJobList() {
        ${pages > 1 ? `<div class="pager">${Array.from({ length: pages }, (_, i) => `<button class="btn sm ${i + 1 === jf.page ? "current" : ""}" data-p="${i + 1}">${i + 1}</button>`).join("")}</div>` : ""}`
     : `<div class="panel empty">ไม่พบงานตามเงื่อนไข</div>`;
   $$("[data-p]").forEach((b) => (b.onclick = () => { jf.page = +b.dataset.p; renderJobList(); window.scrollTo(0, 0); }));
+  renderSelBar(list);
+  $$(".job-item.selecting", $("#jobList")).forEach((el) => (el.onclick = (e) => {
+    e.preventDefault();
+    const id = el.dataset.id;
+    if (jf.sel.has(id)) jf.sel.delete(id); else jf.sel.add(id);
+    el.classList.toggle("picked", jf.sel.has(id));
+    renderSelBar(filteredJobs());
+  }));
   $$("[data-jc]", $("#jobList")).forEach((b) => (b.onclick = async () => {
     const j = findJob(b.dataset.id);
     if (!j) return;
