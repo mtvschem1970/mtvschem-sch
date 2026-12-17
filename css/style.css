@@ -1,4 +1,4 @@
-﻿:root {
+:root {
   --navy: #12315c;
   --navy-2: #1d4478;
   --accent: #1d5fb4;
@@ -469,3 +469,48 @@ html[data-theme="dark"] .leaflet-tile { filter: brightness(.75) contrast(1.1) sa
 .wu-group .wu-box { margin-top: .4rem; }
 .wu-row .wu-name {text-align: left; width: 12rem; max-width: 55%; }
 .wu-unit { margin-top: .5rem; padding-top: .4rem; border-top: 1px dashed var(--line); }
+/* ---------- ปุ่มบนการ์ดงาน (คัดลอก / แก้ไข / ลบ) — ใหญ่พอแตะง่ายบนมือถือ */
+.btn.big { min-height: 44px; padding: .5rem 1rem; }
+.btn svg, .ia svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+.btn.copy { color: #0b7a47; border-color: #9fd3b8; }
+.btn.danger.big { border-color: #e0a9a9; }
+.job-item { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; background: var(--card); border-radius: var(--radius); box-shadow: var(--shadow); border-left: 4px solid var(--c, #9ca3af); }
+.job-item:hover { background: var(--soft2); }
+.job-item .job-card { background: transparent; box-shadow: none; border-left: 0; border-radius: 0; min-width: 0; }
+.job-item .job-card:hover { background: transparent; }
+.jc-actions { display: flex; gap: .45rem; padding: .5rem .8rem .5rem 0; }
+.ia { width: 44px; height: 44px; display: inline-flex; align-items: center; justify-content: center; gap: .4rem; padding: 0; border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--text); cursor: pointer; text-decoration: none; font: inherit; font-weight: 600; -webkit-tap-highlight-color: transparent; }
+.ia .lbl { display: none; }
+.ia:active { transform: scale(.96); }
+.ia.copy { color: #0b7a47; border-color: #9fd3b8; }
+.ia.copy:hover { background: #e8f6ee; }
+.ia.edit { color: var(--accent); border-color: #a9c3e8; }
+.ia.edit:hover { background: #eaf1fb; }
+.ia.del { color: var(--bad); border-color: #e3b9b9; }
+.ia.del:hover { background: #fbeaea; }
+@media (max-width: 760px) {
+  .job-item { grid-template-columns: minmax(0, 1fr); }
+  .jc-actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(0, 1fr)); gap: .5rem; padding: 0 .8rem .8rem 1rem; }
+  .ia { width: auto; height: 48px; font-size: .95rem; }
+  .ia .lbl { display: inline; }
+  .page-head > .actions { width: 100%; display: grid; grid-template-columns: 1fr 1fr; }
+  .page-head > .actions .btn { min-height: 46px; white-space: normal; }
+  .page-head > .actions .btn.copy { grid-column: 1 / -1; }
+}
+
+/* ---------- หน้าต่างยืนยันการลบ (สีแดง) */
+.modal-card.danger { max-width: 420px; text-align: center; border-top: 8px solid var(--bad); padding: 1.4rem 1.2rem 1.2rem; }
+.dg-ico { width: 64px; height: 64px; margin: 0 auto .6rem; border-radius: 50%; background: #fdecea; color: var(--bad); display: flex; align-items: center; justify-content: center; }
+.dg-ico svg { width: 34px; height: 34px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+.dg-title { color: var(--bad); margin: 0 0 .5rem !important; font-size: 1.25rem; }
+.dg-msg { white-space: pre-line; font-weight: 600; margin: 0 0 .7rem; overflow-wrap: anywhere; }
+.dg-warn { background: #fdecea; color: #8e2a1f; border: 1px solid #f0bcb5; border-radius: 8px; padding: .5rem .7rem; font-weight: 700; margin-bottom: 1rem; }
+.dg-actions { display: grid; grid-template-columns: 1fr 1fr; gap: .6rem; }
+.dg-actions .btn { min-height: 50px; font-size: 1rem; }
+.btn.danger-solid { background: var(--bad); border-color: var(--bad); color: #fff; }
+.btn.danger-solid:hover { background: #a52f23; }
+@media (max-width: 420px) { .dg-actions { grid-template-columns: 1fr; } }
+html[data-theme="dark"] .dg-ico, html[data-theme="dark"] .dg-warn { background: #3a1f22; border-color: #6b3b3b; }
+html[data-theme="dark"] .dg-warn { color: #f2b8b8; }
+html[data-theme="dark"] .dg-title { color: #f08a80; }
+html[data-theme="dark"] .ia.copy:hover, html[data-theme="dark"] .ia.edit:hover, html[data-theme="dark"] .ia.del:hover { background: #213043; }

@@ -46,10 +46,22 @@ function closeModal() {
 }
 $("#modal").addEventListener("click", (e) => { if (e.target.id === "modal") closeModal(); });
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("#modal").hidden) closeModal(); });
-function confirmBox(msg, okLabel = "ยืนยัน") {
+const ICON = {
+  copy: `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg>`,
+  edit: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4z"/><path d="M13.5 6.5l4 4"/></svg>`,
+  trash: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/></svg>`,
+  warn: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l10 18H2L12 3z"/><path d="M12 10v5M12 18v.5"/></svg>`,
+};
+// กล่องยืนยัน — opts.danger = หน้าต่างสีแดงสำหรับการลบ (ปุ่มใหญ่ กดง่ายบนมือถือ)
+function confirmBox(msg, okLabel = "ยืนยัน", opts = {}) {
   return new Promise((res) => {
-    const c = openModal(`<h2>ยืนยัน</h2><p>${esc(msg)}</p>
-      <div class="form-actions"><button class="btn ghost" data-x>ยกเลิก</button><button class="btn primary" data-ok>${esc(okLabel)}</button></div>`);
+    const c = opts.danger
+      ? openModal(`<div class="dg-ico">${ICON.warn}</div><h2 class="dg-title">${esc(opts.title || "ยืนยันการลบ")}</h2><p class="dg-msg">${esc(msg)}</p>
+          <div class="dg-warn">ลบแล้วกู้คืนไม่ได้</div>
+          <div class="dg-actions"><button class="btn big" data-x>ยกเลิก</button><button class="btn big danger-solid" data-ok>${ICON.trash}${esc(okLabel)}</button></div>`)
+      : openModal(`<h2>ยืนยัน</h2><p>${esc(msg)}</p>
+          <div class="form-actions"><button class="btn ghost" data-x>ยกเลิก</button><button class="btn primary" data-ok>${esc(okLabel)}</button></div>`);
+    if (opts.danger) c.classList.add("danger");
     $("[data-x]", c).onclick = () => { closeModal(); res(false); };
     $("[data-ok]", c).onclick = () => { closeModal(); res(true); };
   });
@@ -461,13 +473,19 @@ function filteredJobs() {
     .sort((a, b) => b.startDate.localeCompare(a.startDate) || a.title.localeCompare(b.title));
 }
 function jobCard(j) {
-  const n = (j.employeeIds || []).length;
-  return `<a class="job-card ${esc(j.status)}" href="#/job/${esc(j.id)}" style="--c:${typeColor(j.jobType)}">
+  const n = (j.employeeIds || []).length, id = esc(j.id);
+  // ปุ่ม คัดลอก/แก้ไข/ลบ เห็นเฉพาะผู้ดูแลระบบและหัวหน้างาน
+  const acts = can.edit() ? `<div class="jc-actions">
+      <button type="button" class="ia copy" data-jc="copy" data-id="${id}" title="คัดลอกไปวางใน LINE" aria-label="คัดลอกไปวางใน LINE">${ICON.copy}<span class="lbl">คัดลอก</span></button>
+      <a class="ia edit" href="#/job/${id}/edit" title="แก้ไข" aria-label="แก้ไข">${ICON.edit}<span class="lbl">แก้ไข</span></a>
+      <button type="button" class="ia del" data-jc="del" data-id="${id}" title="ลบ" aria-label="ลบ">${ICON.trash}<span class="lbl">ลบ</span></button>
+    </div>` : "";
+  return `<div class="job-item" style="--c:${typeColor(j.jobType)}"><a class="job-card ${esc(j.status)}" href="#/job/${id}">
     <div class="jc-date">${fmtRange(j.startDate, j.endDate)}${j.departTime ? ` · นัด ${esc(j.departTime)} น.` : ""}</div>
     <div class="jc-title"><span>${esc(tTitle(j))}</span>${j.status && j.status !== "planned" ? statusBadge(j.status) : ""}${docBadge(j)}</div>
     ${j.detail ? `<div class="jc-detail">${esc(j.detail)}</div>` : ""}
     <div class="jc-meta">${typeChip(j.jobType)}${j.province ? `<span>${esc(j.province)}</span>` : ""}${n ? `<span>${n} คน</span>` : ""}${j.reportedAt ? `<span>มี Report แล้ว</span>` : ""}</div>
-  </a>`;
+  </a>${acts}</div>`;
 }
 function renderOldNote() {
   const el = $("#oldNote"); if (!el) return;
@@ -486,6 +504,13 @@ function renderJobList() {
        ${pages > 1 ? `<div class="pager">${Array.from({ length: pages }, (_, i) => `<button class="btn sm ${i + 1 === jf.page ? "current" : ""}" data-p="${i + 1}">${i + 1}</button>`).join("")}</div>` : ""}`
     : `<div class="panel empty">ไม่พบงานตามเงื่อนไข</div>`;
   $$("[data-p]").forEach((b) => (b.onclick = () => { jf.page = +b.dataset.p; renderJobList(); window.scrollTo(0, 0); }));
+  $$("[data-jc]", $("#jobList")).forEach((b) => (b.onclick = async () => {
+    const j = findJob(b.dataset.id);
+    if (!j) return;
+    if (!can.edit()) return;
+    if (b.dataset.jc === "copy") copyJobText(j);
+    else if (await deleteJob(j, b)) renderJobList();
+  }));
 }
 
 /* ================================================================ 2) แผนงาน (ปฏิทิน) */
@@ -532,9 +557,9 @@ function viewJobDetail(id) {
     <div class="page-head">
       <div><h1>${esc(tTitle(j))}</h1><div class="sub">${statusBadge(j.status)}${docBadge(j)}${typeChip(j.jobType)}</div></div>
       <div class="actions">
-        <button class="btn" id="copyJob" title="คัดลอกรายละเอียดงาน เพื่อวางใน LINE">คัดลอกไปวางใน LINE</button>
+        ${can.edit() ? `<button class="btn big copy" id="copyJob" title="คัดลอกรายละเอียดงาน เพื่อวางใน LINE">${ICON.copy}คัดลอกไปวางใน LINE</button>` : ""}
         ${can.report(j) ? `<a class="btn primary" href="#/job/${esc(id)}/report">บันทึก Report</a>` : ""}
-        ${can.edit() ? `<a class="btn" href="#/job/${esc(id)}/edit">แก้ไข</a><button class="btn" id="trBtn" title="แบ่งพนักงานไปทำงานอื่นระหว่างงานนี้">โอนคนไปงานอื่น</button>` : ""}${can.admin() ? `<button class="btn" id="auditBtn" title="ใครสร้าง/แก้ไขงานนี้อะไรบ้าง">ประวัติการแก้ไข</button>` : ""}${can.edit() ? `<button class="btn" id="dupJob" title="สร้างงานใหม่จากงานนี้">ทำซ้ำ</button><button class="btn danger" id="delJob">ลบ</button>` : ""}
+        ${can.edit() ? `<a class="btn big" href="#/job/${esc(id)}/edit">${ICON.edit}แก้ไข</a><button class="btn" id="trBtn" title="แบ่งพนักงานไปทำงานอื่นระหว่างงานนี้">โอนคนไปงานอื่น</button>` : ""}${can.admin() ? `<button class="btn" id="auditBtn" title="ใครสร้าง/แก้ไขงานนี้อะไรบ้าง">ประวัติการแก้ไข</button>` : ""}${can.edit() ? `<button class="btn" id="dupJob" title="สร้างงานใหม่จากงานนี้">ทำซ้ำ</button><button class="btn big danger" id="delJob">${ICON.trash}ลบ</button>` : ""}
       </div>
     </div>
     <section class="panel">
@@ -590,30 +615,36 @@ function viewJobDetail(id) {
   bindTransferPanel(j);
   $("#trBtn")?.addEventListener("click", () => openTransfer(j));
   $("#auditBtn")?.addEventListener("click", () => openAuditModal(j));
-  $("#delJob")?.addEventListener("click", async (e) => {
-    if (!(await confirmBox(`ลบงาน “${j.title}” (${fmtRange(j.startDate, j.endDate)})? ลบแล้วกู้คืนไม่ได้`, "ลบงาน"))) return;
-    await busy(e.target, async () => {
-      await api.remove("jobs", id);
-      audit("delete", id, j.title, [{ f: "startDate", a: fmtRange(j.startDate, j.endDate), b: "ลบแล้ว" }]);
-      state.jobs = state.jobs.filter((x) => x.id !== id);
-      toast("ลบงานแล้ว"); location.hash = "#/jobs";
-    });
-  });
+  $("#delJob")?.addEventListener("click", async (e) => { if (await deleteJob(j, e.currentTarget)) location.hash = "#/jobs"; });
   $("#dupJob")?.addEventListener("click", () => { dupSource = j; location.hash = "#/job/new"; });
-  $("#copyJob").addEventListener("click", async () => {
-    const text = jobLineText(j);
-    let ok = false;
-    try { await navigator.clipboard.writeText(text); ok = true; } catch { /* ใช้วิธีสำรองด้านล่าง */ }
-    if (!ok) {   // เบราว์เซอร์ที่ไม่อนุญาต clipboard API (เช่น ไม่ใช่ https)
-      const ta = document.createElement("textarea");
-      ta.value = text; ta.style.cssText = "position:fixed;opacity:0;top:0;left:0";
-      document.body.appendChild(ta); ta.focus(); ta.select();
-      try { ok = document.execCommand("copy"); } catch { ok = false; }
-      ta.remove();
-    }
-    if (ok) toast("คัดลอกแล้ว เปิด LINE แล้วกดวางได้เลย");
-    else { const c = openModal(`<h2>คัดลอกข้อความ</h2><textarea rows="10" readonly style="width:100%">${esc(text)}</textarea><div class="form-actions" style="margin-top:.8rem"><button type="button" class="btn primary" data-x>ปิด</button></div>`); $("textarea", c).select(); $("[data-x]", c).onclick = closeModal; }
+  $("#copyJob")?.addEventListener("click", () => copyJobText(j));
+}
+// ลบงาน (หน้าต่างยืนยันสีแดง) — คืน true ถ้าลบแล้ว
+async function deleteJob(j, btn) {
+  if (!(await confirmBox(`“${j.title}”\n${fmtRange(j.startDate, j.endDate)}`, "ลบงานนี้", { danger: true, title: "ยืนยันที่จะลบงานนี้?" }))) return false;
+  const ok = await busy(btn, async () => {
+    await api.remove("jobs", j.id);
+    audit("delete", j.id, j.title, [{ f: "startDate", a: fmtRange(j.startDate, j.endDate), b: "ลบแล้ว" }]);
+    state.jobs = state.jobs.filter((x) => x.id !== j.id);
+    return true;
   });
+  if (ok) toast("ลบงานแล้ว");
+  return !!ok;
+}
+// คัดลอกข้อความประกาศงานเพื่อวางใน LINE
+async function copyJobText(j) {
+  const text = jobLineText(j);
+  let ok = false;
+  try { await navigator.clipboard.writeText(text); ok = true; } catch { /* ใช้วิธีสำรองด้านล่าง */ }
+  if (!ok) {   // เบราว์เซอร์ที่ไม่อนุญาต clipboard API (เช่น ไม่ใช่ https)
+    const ta = document.createElement("textarea");
+    ta.value = text; ta.style.cssText = "position:fixed;opacity:0;top:0;left:0";
+    document.body.appendChild(ta); ta.focus(); ta.select();
+    try { ok = document.execCommand("copy"); } catch { ok = false; }
+    ta.remove();
+  }
+  if (ok) toast("คัดลอกแล้ว เปิด LINE แล้วกดวางได้เลย");
+  else { const c = openModal(`<h2>คัดลอกข้อความ</h2><textarea rows="10" readonly style="width:100%">${esc(text)}</textarea><div class="form-actions" style="margin-top:.8rem"><button type="button" class="btn primary" data-x>ปิด</button></div>`); $("textarea", c).select(); $("[data-x]", c).onclick = closeModal; }
 }
 // ข้อความสรุปงานสำหรับวางใน LINE (รูปแบบประกาศงานของทีม)
 function jobLineText(j) {
@@ -1331,7 +1362,7 @@ function viewAnnouncements() {
   }));
   $$("[data-del]").forEach((b) => (b.onclick = async () => {
     const a = state.announcements.find((x) => x.id === b.dataset.del);
-    if (!(await confirmBox(`ลบประกาศ “${a.title}”?`, "ลบ"))) return;
+    if (!(await confirmBox(`ลบประกาศ “${a.title}”?`, "ลบประกาศ", { danger: true }))) return;
     await busy(b, async () => { await api.remove("announcements", a.id); state.announcements = state.announcements.filter((x) => x.id !== a.id); toast("ลบแล้ว"); viewAnnouncements(); });
   }));
 }
@@ -1677,7 +1708,7 @@ function viewEmployeeForm(id) {
   $("#delEmp")?.addEventListener("click", async (ev) => {
     const used = state.jobs.filter((j) => (j.employeeIds || []).includes(id)).length;
     const msg = used ? `${e.name} มีอยู่ใน ${used} งาน ถ้าลบ ชื่อในงานเหล่านั้นจะหายไป แนะนำให้เอาเครื่องหมาย “ยังทำงานอยู่” ออกแทน ต้องการลบจริงหรือไม่?` : `ลบ ${e.name}?`;
-    if (!(await confirmBox(msg, "ลบ"))) return;
+    if (!(await confirmBox(msg, "ลบ", { danger: true }))) return;
     await busy(ev.target, async () => { await api.remove("employees", id); state.employees = state.employees.filter((x) => x.id !== id); toast("ลบแล้ว"); location.hash = "#/employees"; });
   });
 }
