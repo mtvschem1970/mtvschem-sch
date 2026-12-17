@@ -481,10 +481,10 @@ function jobCard(j) {
       <a class="ia edit" href="#/job/${id}/edit" title="แก้ไข" aria-label="แก้ไข">${ICON.edit}<span class="lbl">แก้ไข</span></a>
       <button type="button" class="ia del" data-jc="del" data-id="${id}" title="ลบ" aria-label="ลบ">${ICON.trash}<span class="lbl">ลบ</span></button>
     </div>` : "";
-  // สีแถบซ้าย: เลยวันกลับแล้ว = เขียว · อยู่ระหว่างวันไป-วันกลับของวันนี้ = เหลือง · อื่นๆ ใช้สีประเภทงาน (งานยกเลิก/เลื่อนไม่เปลี่ยนสี)
+  // แถบสถานะบนหัวการ์ด: เลยวันกลับแล้ว = เขียว · อยู่ระหว่างวันไป-วันกลับของวันนี้ = เหลือง (ขอบซ้ายยังเป็นสีประเภทงานเหมือนเดิม; งานยกเลิก/เลื่อนไม่มีแถบ)
   const td = today(), live = !["cancelled", "postponed"].includes(j.status);
   const phase = !live ? "" : (j.endDate || j.startDate) < td ? "ph-done" : j.startDate <= td ? "ph-now" : "";
-  return `<div class="job-item ${phase}" style="--c:${typeColor(j.jobType)}"><a class="job-card ${esc(j.status)}" href="#/job/${id}">
+  return `<div class="job-item ${phase}" style="--c:${typeColor(j.jobType)}">${phase ? `<div class="ph-band">${phase === "ph-done" ? "เสร็จแล้ว" : "กำลังทำงานอยู่"}</div>` : ""}<a class="job-card ${esc(j.status)}" href="#/job/${id}">
     <div class="jc-date">${fmtRange(j.startDate, j.endDate)}${j.departTime ? ` · นัด ${esc(j.departTime)} น.` : ""}</div>
     <div class="jc-title"><span>${esc(tTitle(j))}</span>${j.status && j.status !== "planned" ? statusBadge(j.status) : ""}${docBadge(j)}</div>
     ${j.detail ? `<div class="jc-detail">${esc(j.detail)}</div>` : ""}

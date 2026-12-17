@@ -519,8 +519,11 @@ html[data-theme="dark"] .ia.copy:hover, html[data-theme="dark"] .ia.edit:hover, 
 .hide-chk { flex: none; font-size: .82rem; color: var(--muted); }
 @media (max-width: 760px) { .hide-chk { order: 10; flex-basis: 100%; padding-left: .2rem; margin-bottom: .3rem; } }
 /* สีแถบการ์ดงานตามช่วงเวลา: เสร็จแล้ว = เขียว, อยู่ระหว่างทำงานวันนี้ = เหลือง */
-.job-item.ph-done { border-left-color: #2e9e5b; }
-.job-item.ph-now { border-left-color: #f2b705; }
+/* แถบสถานะบนหัวการ์ด (ขอบซ้ายยังเป็นสีประเภทงาน) */
+.job-item { overflow: hidden; }
+.ph-band { grid-column: 1 / -1; font-size: .78rem; font-weight: 700; letter-spacing: .01em; padding: .12rem 1rem .12rem 1.15rem; color: #fff; }
+.ph-done .ph-band { background: #2e9e5b; }
+.ph-now .ph-band { background: #f2b705; color: #3b2f00; }
 .ph-legend { margin-left: .6rem; display: inline-flex; gap: .8rem; align-items: center; }
 .ph-dot { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: .3rem; }
 .ph-dot.done { background: #2e9e5b; }
