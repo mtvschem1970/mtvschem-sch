@@ -1,6 +1,6 @@
 ﻿import { api, MODE } from "./data.js";
 import { DRIVE_UPLOAD_URL } from "./config.js";
-import { PROVINCES, JOB_TYPES, LEGACY_JOB_TYPES, typeColor, typeEmoji, STATUSES, TEAMS, ROLES, COURSES, TRAINING_STATUS, DETAIL_SNIPPETS, LEVELS, XP_EXCLUDE_TYPES, DEFAULT_JOB_TYPES, DEFAULT_SNIPPETS, applySettings, PHOTO_PHASES, MAX_PHOTOS, WASH_ITEMS, DEFAULT_WASH_ITEMS, CHEMICALS } from "./constants.js";
+import { PROVINCES, JOB_TYPES, LEGACY_JOB_TYPES, typeHiddenInList, typeColor, typeEmoji, STATUSES, TEAMS, ROLES, COURSES, TRAINING_STATUS, DETAIL_SNIPPETS, LEVELS, XP_EXCLUDE_TYPES, DEFAULT_JOB_TYPES, DEFAULT_SNIPPETS, applySettings, PHOTO_PHASES, MAX_PHOTOS, WASH_ITEMS, DEFAULT_WASH_ITEMS, CHEMICALS } from "./constants.js";
 
 /* ================================================================ helpers */
 const $ = (s, el = document) => el.querySelector(s);
@@ -458,6 +458,7 @@ function filteredJobs() {
   return state.jobs
     .filter((j) => {
       if (jf.type && j.jobType !== jf.type) return false;
+      if (!jf.type && typeHiddenInList(j.jobType)) return false;   // ประเภทที่แอดมินตั้งให้ซ่อนจากข้อมูลรวม (เลือกกรองประเภทนั้นตรงๆ จะเห็น)
       if (jf.status && (j.status || "planned") !== jf.status) return false;
       if (jf.mine && !(j.employeeIds || []).includes(state.user.employeeId)) return false;
       if (jf.month) {
@@ -1726,7 +1727,7 @@ function viewSettings() {
   let icon = state.settings?.icon || "", iconSize = state.settings?.iconSize || 256, iconBg = state.settings?.iconBg || "#ffffff", appName = state.settings?.appName || "";
   const LOCKED = new Set(XP_EXCLUDE_TYPES); // ชื่อที่ระบบใช้คำนวณเลเวล/วันหยุด — เปลี่ยนสีได้ แต่ลบ/เปลี่ยนชื่อไม่ได้
   const sync = () => {
-    $$("[data-ti]").forEach((r) => { const t = types[+r.dataset.ti]; t.name = $("[data-tn]", r).value; t.color = $("[data-tc]", r).value; t.emoji = firstGlyph($("[data-te]", r).value); });
+    $$("[data-ti]").forEach((r) => { const t = types[+r.dataset.ti]; t.name = $("[data-tn]", r).value; t.color = $("[data-tc]", r).value; t.emoji = firstGlyph($("[data-te]", r).value); t.hideInList = $("[data-th]", r).checked; });
     $$("[data-si]").forEach((r) => { snips[+r.dataset.si] = $("input", r).value; });
     $$("[data-wi]").forEach((r) => { wash[+r.dataset.wi] = $("input", r).value; });
     $$("[data-ci]").forEach((r) => { chems[+r.dataset.ci] = $("input", r).value; });
@@ -1739,11 +1740,12 @@ function viewSettings() {
       <div class="page-head"><h1>ตั้งค่ารายการ</h1><button class="btn primary" id="setSave">บันทึก</button></div>
       <div class="panel">
         <h2 style="margin-top:0">ประเภทงาน</h2>
-        <p class="muted small">ช่องกลาง = อีโมจิที่จะแสดงหน้าชื่องานประเภทนั้น (วางอีโมจิจากที่ไหนก็ได้ จะเว้นว่างก็ได้) · ใช้ในหน้ากรอกแผนงาน สีบนปฏิทิน และตัวกรอง · ถ้าลบหรือเปลี่ยนชื่อประเภท งานเก่าที่ใช้ชื่อเดิมจะยังแสดงและกรองได้ตามปกติ</p>
+        <p class="muted small">ช่องกลาง = อีโมจิที่จะแสดงหน้าชื่องานประเภทนั้น (วางอีโมจิจากที่ไหนก็ได้ จะเว้นว่างก็ได้) · ใช้ในหน้ากรอกแผนงาน สีบนปฏิทิน และตัวกรอง · ถ้าลบหรือเปลี่ยนชื่อประเภท งานเก่าที่ใช้ชื่อเดิมจะยังแสดงและกรองได้ตามปกติ · ติ๊ก "ซ่อนจากข้อมูลรวม" = งานประเภทนั้นจะไม่ขึ้นในหน้าข้อมูลรวม แต่ยังขึ้นบนปฏิทินตามปกติ (เลือกกรองประเภทนั้นในหน้าข้อมูลรวมจะยังเห็น)</p>
         ${types.map((t, i) => `<div class="set-row" data-ti="${i}">
           <input type="color" data-tc value="${esc(t.color)}" aria-label="สี">
           <input type="text" data-te class="emoji-in" value="${esc(t.emoji || "")}" placeholder="🙂" title="อีโมจิหน้าชื่องาน (ไม่ใส่ก็ได้)" aria-label="อีโมจิ">
           <input type="text" data-tn value="${esc(t.name)}" ${LOCKED.has(t.name) ? "readonly" : ""} placeholder="ชื่อประเภทงาน">
+          <label class="chk hide-chk" title="ซ่อนงานประเภทนี้จากหน้าข้อมูลรวม (ยังแสดงบนปฏิทินตามปกติ)"><input type="checkbox" data-th ${t.hideInList ? "checked" : ""}> ซ่อนจากข้อมูลรวม</label>
           <button type="button" class="btn sm" data-act="tup" data-i="${i}" aria-label="เลื่อนขึ้น">↑</button>
           <button type="button" class="btn sm" data-act="tdown" data-i="${i}" aria-label="เลื่อนลง">↓</button>
           ${LOCKED.has(t.name) ? `<span class="btn sm" style="visibility:hidden">✕</span>` : `<button type="button" class="btn sm" data-act="tdel" data-i="${i}" aria-label="ลบ">✕</button>`}
@@ -1836,7 +1838,7 @@ function viewSettings() {
   }
   async function save(btn) {
     sync();
-    const ty = types.map((t) => ({ name: t.name.trim(), color: t.color, emoji: t.emoji || "" })), sn = snips.map((x) => x.trim()).filter(Boolean), wn = [...new Set(wash.map((x) => x.trim()).filter(Boolean))], cn = [...new Set(chems.map((x) => x.trim()).filter(Boolean))];
+    const ty = types.map((t) => ({ name: t.name.trim(), color: t.color, emoji: t.emoji || "", hideInList: !!t.hideInList })), sn = snips.map((x) => x.trim()).filter(Boolean), wn = [...new Set(wash.map((x) => x.trim()).filter(Boolean))], cn = [...new Set(chems.map((x) => x.trim()).filter(Boolean))];
     if (!ty.length || ty.some((t) => !t.name)) return toast("ชื่อประเภทงานห้ามว่าง", "error");
     if (new Set(ty.map((t) => t.name)).size !== ty.length) return toast("มีชื่อประเภทงานซ้ำกัน", "error");
     const names = new Set(ty.map((t) => t.name));

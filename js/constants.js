@@ -24,6 +24,8 @@ export const LEGACY_JOB_TYPES = [
   { name: "งานเจ้านาย", color: "#c26a1b" },
 ];
 export const typeEmoji = (name) => ([...JOB_TYPES, ...LEGACY_JOB_TYPES].find((t) => t.name === name) || {}).emoji || "";
+// ประเภทที่แอดมินตั้งให้ "ไม่แสดงในข้อมูลรวม" (ยังขึ้นบนปฏิทินตามปกติ)
+export const typeHiddenInList = (name) => !!(JOB_TYPES.find((t) => t.name === name) || {}).hideInList;
 export const typeColor = (name) => ([...JOB_TYPES, ...LEGACY_JOB_TYPES].find((t) => t.name === name) || {}).color || "#475569";
 
 export const STATUSES = {
@@ -102,7 +104,7 @@ export const DEFAULT_WASH_ITEMS = [...WASH_ITEMS];
 export const CHEMICALS = []; // รายชื่อเคมีที่ใช้ล้าง (แอดมินตั้งในหน้า ตั้งค่ารายการ)
 export function applySettings(s) {
   const types = s && Array.isArray(s.jobTypes) && s.jobTypes.length ? s.jobTypes : DEFAULT_JOB_TYPES;
-  JOB_TYPES.splice(0, JOB_TYPES.length, ...types.map((t) => ({ name: String(t.name), color: t.color || "#475569", emoji: String(t.emoji || "") })));
+  JOB_TYPES.splice(0, JOB_TYPES.length, ...types.map((t) => ({ name: String(t.name), color: t.color || "#475569", emoji: String(t.emoji || ""), hideInList: t.hideInList === true })));
   const names = new Set(JOB_TYPES.map((t) => t.name));
   const legacy = [...DEFAULT_LEGACY_TYPES, ...((s && s.legacyTypes) || [])];
   const seen = new Set();
