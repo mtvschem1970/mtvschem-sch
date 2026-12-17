@@ -597,3 +597,7 @@ html[data-theme="dark"] .ia.copy:hover, html[data-theme="dark"] .ia.edit:hover, 
 .bk-f { display: grid; gap: .25rem; font-weight: 600; font-size: .92rem; margin: .7rem 0; }
 .bk-f input, .bk-f select { min-height: 46px; }
 .bk-names { margin: -.3rem 0 .6rem; }
+
+.jc-miss { margin: .25rem 0; font-size: .85rem; font-weight: 600; color: #b45309; }
+:root[data-theme="dark"] .jc-miss { color: #fbbf24; }
+@media (min-width: 761px) { .filters { grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); } .filters #fq { grid-column: 1 / -1; } }

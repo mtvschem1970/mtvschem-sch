@@ -427,7 +427,22 @@ const spanNote = (j, eid) => {
 const overlaps =(a, b) => a.startDate <= (b.endDate || b.startDate) && b.startDate <= (a.endDate || a.startDate);
 
 /* ================================================================ 1) ข้อมูลรวม */
-const jf = { q: "", type: "", status: "", month: "", mine: false, page: 1, selMode: false, sel: new Set() };   // selMode = โหมดเลือกหลายงาน (เฉพาะแอดมิน)
+const MISS = { doc: "เลขที่เอกสาร", staff: "รายชื่อพนักงาน", type: "ประเภทงาน", prov: "จังหวัด", detail: "รายละเอียดงาน", report: "Report หลังจบงาน" };
+// ข้อมูลที่ยังกรอกไม่ครบ (ไม่นับวันหยุด / งานยกเลิก / งานเลื่อน)
+function missingOf(j) {
+  if (j.jobType === "วันหยุด" || ["cancelled", "postponed"].includes(j.status)) return [];
+  const m = [];
+  if (!(j.docNo || "").trim()) m.push("doc");
+  if (!(j.employeeIds || []).length) m.push("staff");
+  if (!j.jobType) m.push("type");
+  if (!(j.province || "").trim()) m.push("prov");
+  if (!(j.detail || "").trim()) m.push("detail");
+  if (!j.reportedAt && (j.endDate || j.startDate) < today()) m.push("report");
+  return m;
+}
+const MISS_ANY = ["doc", "staff", "type", "prov"];
+const jf = { q: "", type: "", status: "", month: "", miss: "", mine: false, page: 1, selMode: false, sel: new Set() };   // selMode = โหมดเลือกหลายงาน (เฉพาะแอดมิน)
+function missCount(k) { const n = state.jobs.filter((j) => { const m = missingOf(j); return k === "any" ? MISS_ANY.some((x) => m.includes(x)) : m.includes(k); }).length; return n ? ` — ${n} งาน` : ""; }
 function viewJobs() {
   view.innerHTML = `
     <div class="page-head"><h1>ข้อมูลรวม</h1><div class="actions">${can.edit() ? `<a class="btn big" href="#/export" title="ออกรายงานเป็นไฟล์ PDF / Excel">${ICON.sheet}รายงาน PDF/Excel</a>` : ""}${can.admin() ? `<button type="button" class="btn big" id="selToggle" title="ติ๊กเลือกหลายงานแล้วเปลี่ยนประเภทงานทีเดียว">${ICON.check}เลือกหลายงาน</button>` : ""}${can.edit() ? `<a class="btn primary big" href="#/job/new">+ เพิ่มงาน</a>` : ""}</div></div>
@@ -436,6 +451,7 @@ function viewJobs() {
       <select id="ftype"><option value="">ทุกประเภทงาน</option>${[...JOB_TYPES, ...LEGACY_JOB_TYPES].map((t) => opt(t.name, t.name, jf.type)).join("")}</select>
       <select id="fstatus"><option value="">ทุกสถานะ</option>${Object.entries(STATUSES).map(([k, s]) => opt(k, s.label, jf.status)).join("")}</select>
       <input id="fmonth" type="month" value="${esc(jf.month)}" title="กรองตามเดือน">
+      <select id="fmiss" title="ค้นหางานที่ยังกรอกข้อมูลไม่ครบ"><option value="">ตรวจความครบถ้วนของข้อมูล</option><option value="any" ${jf.miss === "any" ? "selected" : ""}>งานที่ข้อมูลไม่ครบ (เอกสาร/พนักงาน/ประเภท/จังหวัด)${missCount("any")}</option>${Object.entries(MISS).map(([k, v]) => opt(k, `ยังไม่มี${k === "report" ? " " : ""}${v}${missCount(k)}`, jf.miss)).join("")}</select>
       ${state.user.employeeId ? `<label class="chk"><input type="checkbox" id="fmine" ${jf.mine ? "checked" : ""}> งานของฉัน</label>` : "<span></span>"}
     </div>
     <div id="oldNote"></div>
@@ -455,6 +471,7 @@ function viewJobs() {
   $("#fq").addEventListener("input", (e) => { upd("q", e.target.value); if (needOld()) loadOld(); });
   $("#ftype").addEventListener("change", (e) => upd("type", e.target.value));
   $("#fstatus").addEventListener("change", (e) => upd("status", e.target.value));
+  $("#fmiss").addEventListener("change", (e) => upd("miss", e.target.value));
   $("#fmonth").addEventListener("change", (e) => { upd("month", e.target.value); if (needOld()) loadOld(); });
   $("#fmine")?.addEventListener("change", (e) => upd("mine", e.target.checked));
   renderJobList();
@@ -467,6 +484,7 @@ function filteredJobs() {
       if (jf.type && j.jobType !== jf.type) return false;
       if (!jf.type && typeHiddenInList(j.jobType)) return false;   // ประเภทที่แอดมินตั้งให้ซ่อนจากข้อมูลรวม (เลือกกรองประเภทนั้นตรงๆ จะเห็น)
       if (jf.status && (j.status || "planned") !== jf.status) return false;
+      if (jf.miss) { const m = missingOf(j); if (!(jf.miss === "any" ? MISS_ANY.some((x) => m.includes(x)) : m.includes(jf.miss))) return false; }
       if (jf.mine && !(j.employeeIds || []).includes(state.user.employeeId)) return false;
       if (jf.month) {
         const ms = jf.month + "-01", me = addDays(jf.month + "-01", 31).slice(0, 7) + "-01";
@@ -496,6 +514,7 @@ function jobCard(j) {
     <div class="jc-date">${fmtRange(j.startDate, j.endDate)}${j.departTime ? ` · นัด ${esc(j.departTime)} น.` : ""}</div>
     <div class="jc-title"><span>${esc(tTitle(j))}</span>${j.status && j.status !== "planned" ? statusBadge(j.status) : ""}${docBadge(j)}</div>
     ${j.detail ? `<div class="jc-detail">${esc(j.detail)}</div>` : ""}
+    ${jf.miss ? `<div class="jc-miss">ยังไม่มี: ${missingOf(j).filter((k) => jf.miss === "any" ? MISS_ANY.includes(k) : k === jf.miss || MISS_ANY.includes(k)).map((k) => MISS[k]).join(" · ")}</div>` : ""}
     <div class="jc-meta">${typeChip(j.jobType)}${j.province ? `<span>${esc(j.province)}</span>` : ""}${n ? `<span>${n} คน</span>` : ""}${j.reportedAt ? `<span>มี Report แล้ว</span>` : ""}</div>
   </a>${acts}</div>`;
 }
