@@ -601,3 +601,18 @@ html[data-theme="dark"] .ia.copy:hover, html[data-theme="dark"] .ia.edit:hover, 
 .jc-miss { margin: .25rem 0; font-size: .85rem; font-weight: 600; color: #b45309; }
 :root[data-theme="dark"] .jc-miss { color: #fbbf24; }
 @media (min-width: 761px) { .filters { grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); } .filters #fq { grid-column: 1 / -1; } }
+
+/* ---- งานไปกลับ / ค้างคืน ---- */
+.trip-wrap { margin-top: .5rem; }
+.seg { display: grid; grid-template-columns: 1fr 1fr; gap: .5rem; margin-top: .3rem; }
+.seg label { position: relative; }
+.seg input { position: absolute; opacity: 0; inset: 0; cursor: pointer; }
+.seg span { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 56px; padding: .4rem; border: 2px solid var(--line, #cbd5e1); border-radius: 10px; background: var(--card); text-align: center; }
+.seg small { color: var(--muted); font-size: .78rem; }
+.seg input:checked + span { border-color: #2563eb; background: rgba(37, 99, 235, .10); box-shadow: 0 0 0 1px #2563eb inset; }
+.seg input:focus-visible + span { outline: 3px solid rgba(37, 99, 235, .4); }
+.trip-chip { font-weight: 600; border-radius: 999px; padding: .05rem .55rem; border: 1px solid currentColor; }
+.trip-chip.day { color: #0f766e; }
+.trip-chip.night { color: #6d28d9; }
+:root[data-theme="dark"] .trip-chip.day { color: #5eead4; }
+:root[data-theme="dark"] .trip-chip.night { color: #c4b5fd; }

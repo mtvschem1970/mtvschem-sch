@@ -157,7 +157,7 @@ const AUDIT_FIELDS = {
   title: "ชื่องาน/ลูกค้า", province: "จังหวัด", jobType: "ประเภทงาน", docNo: "เลขที่เอกสาร", status: "สถานะ", statusReason: "เหตุผล",
   startDate: "วันที่ไป", endDate: "วันที่กลับ", departTime: "เวลานัดออกเดินทาง", headcount: "จำนวนคน", detail: "รายละเอียดงาน", employeeIds: "พนักงาน",
   actualDays: "จำนวนวันจริง", actualHeadcount: "จำนวนคนจริง", workStart: "เริ่มงานจริง", workEnd: "จบงานจริง", issues: "ปัญหา/หมายเหตุ", estCost: "ค่าใช้จ่ายโดยประมาณ",
-  empRanges: "ช่วงวันที่ของพนักงานแต่ละคน", transfers: "ประวัติการโอนคน", urgent: "งานด่วน/แทรก", gpsLat: "พิกัด (ละติจูด)", gpsLng: "พิกัด (ลองจิจูด)", washCounts: "อุปกรณ์ที่ล้าง", washUse: "น้ำ/เคมีที่ใช้ล้าง", photos: "รูปประกอบ", driveFolderUrl: "โฟลเดอร์รูป",
+  empRanges: "ช่วงวันที่ของพนักงานแต่ละคน", transfers: "ประวัติการโอนคน", urgent: "งานด่วน/แทรก", tripMode: "รูปแบบการเดินทาง", gpsLat: "พิกัด (ละติจูด)", gpsLng: "พิกัด (ลองจิจูด)", washCounts: "อุปกรณ์ที่ล้าง", washUse: "น้ำ/เคมีที่ใช้ล้าง", photos: "รูปประกอบ", driveFolderUrl: "โฟลเดอร์รูป",
 };
 const AUDIT_SKIP = new Set(["updatedAt", "updatedBy", "createdAt", "createdBy", "reportedAt", "reportedBy"]);
 const AUDIT_ACTIONS = { create: "สร้างงาน", update: "แก้ไขแผนงาน", report: "บันทึก Report", delete: "ลบงาน", import: "นำเข้าข้อมูล", backup: "สำรองข้อมูล", restore: "กู้คืนข้อมูล", transfer: "โอนคนระหว่างงาน" };
@@ -165,6 +165,7 @@ function auditVal(k, v) {
   if (v == null || v === "") return "-";
   if (k === "employeeIds") return (v || []).map(empName).join(", ") || "-";
   if (k === "status") return STATUSES[v]?.label || String(v);
+  if (k === "tripMode") return v === "daytrip" ? "ไปกลับทุกวัน (ไม่ค้างคืน)" : "ค้างคืน";
   if (k === "photos") return PHOTO_PHASES.map((p) => `${p.label} ${(v[p.key] || []).length}`).join(" / ");
   if (typeof v === "object") return JSON.stringify(v);
   const t = String(v);
@@ -387,6 +388,13 @@ const denied = () => (view.innerHTML = `<div class="panel empty">บัญชี
 
 /* ================================================================ shared bits */
 // งานที่ยังไม่มีเลขที่เอกสาร (ไม่นับวันหยุด งานที่ยกเลิก/เลื่อน)
+// รูปแบบการเดินทางของงานหลายวัน: ค้างคืน (ค่าเริ่มต้น) หรือ ไปกลับทุกวัน (ไม่ค้างคืน) · งานวันเดียวถือว่าไปกลับอยู่แล้ว
+function tripInfo(j) {
+  const n = daysBetween(j.startDate, j.endDate);
+  if (!(n > 1)) return { kind: "single", nights: 0, label: "ไปกลับ (วันเดียว)", short: "" };
+  if (j.tripMode === "daytrip") return { kind: "day", nights: 0, label: "ไปกลับทุกวัน (ไม่ค้างคืน)", short: "ไปกลับ" };
+  return { kind: "night", nights: n - 1, label: `ค้างคืน ${n - 1} คืน`, short: `ค้าง ${n - 1} คืน` };
+}
 const waitingDocNo = (j) => !(j.docNo || "").trim() && j.jobType !== "วันหยุด" && !["cancelled", "postponed"].includes(j.status);
 const noStaff = (j) => !(j.employeeIds || []).length && j.jobType !== "วันหยุด" && !["cancelled", "postponed"].includes(j.status);
 const docBadge = (j) => (j.urgent ? `<span class="status urgent">งานด่วน/แทรก</span>` : "") + (waitingDocNo(j) ? `<span class="status docwait">รอหมายเลข</span>` : "") + (noStaff(j) ? `<span class="status nostaff">ยังไม่มีการลิสต์รายชื่อ</span>` : "");
@@ -515,7 +523,7 @@ function jobCard(j) {
     <div class="jc-title"><span>${esc(tTitle(j))}</span>${j.status && j.status !== "planned" ? statusBadge(j.status) : ""}${docBadge(j)}</div>
     ${j.detail ? `<div class="jc-detail">${esc(j.detail)}</div>` : ""}
     ${jf.miss ? `<div class="jc-miss">ยังไม่มี: ${missingOf(j).filter((k) => jf.miss === "any" ? MISS_ANY.includes(k) : k === jf.miss || MISS_ANY.includes(k)).map((k) => MISS[k]).join(" · ")}</div>` : ""}
-    <div class="jc-meta">${typeChip(j.jobType)}${j.province ? `<span>${esc(j.province)}</span>` : ""}${n ? `<span>${n} คน</span>` : ""}${j.reportedAt ? `<span>มี Report แล้ว</span>` : ""}</div>
+    <div class="jc-meta">${typeChip(j.jobType)}${tripInfo(j).short ? `<span class="trip-chip ${tripInfo(j).kind}">${tripInfo(j).short}</span>` : ""}${j.province ? `<span>${esc(j.province)}</span>` : ""}${n ? `<span>${n} คน</span>` : ""}${j.reportedAt ? `<span>มี Report แล้ว</span>` : ""}</div>
   </a>${acts}</div>`;
 }
 function renderOldNote() {
@@ -553,12 +561,14 @@ function openBulkEdit() {
     ${names.length > 1 ? `<p class="muted small bk-names">ชื่อที่พบในงานที่เลือก: ${names.slice(0, 8).map(esc).join(" · ")}${names.length > 8 ? " …" : ""}</p>` : ""}
     <label class="bk-f">ประเภทงาน<select id="bkType"><option value="__">— ไม่เปลี่ยน —</option>${JOB_TYPES.map((t) => opt(t.name, `${t.emoji ? t.emoji + " " : ""}${t.name}`, "")).join("")}<option value="">(ไม่ระบุประเภท)</option></select></label>
     <label class="bk-f">จังหวัด<select id="bkProv"><option value="__">— ไม่เปลี่ยน —</option>${PROVINCES.map((p) => opt(p, p, "")).join("")}</select></label>
+    <label class="bk-f">รูปแบบการเดินทาง (งานหลายวัน)<select id="bkTrip"><option value="__">— ไม่เปลี่ยน —</option><option value="daytrip">ไปกลับทุกวัน (ไม่ค้างคืน)</option><option value="overnight">ค้างคืน</option></select></label>
     <label class="bk-f">เลขที่เอกสาร / หมายเลขงาน<input id="bkDoc" type="text" placeholder="เว้นว่าง = ไม่เปลี่ยน" autocomplete="off"></label>
     <div class="form-actions"><button type="button" class="btn ghost" data-x>ยกเลิก</button><button type="button" class="btn primary big" data-ok>บันทึกการแก้ไข</button></div>`);
   $("[data-x]", c).onclick = closeModal;
   $("[data-ok]", c).onclick = async () => {
-    const title = $("#bkTitle", c).value.trim(), type = $("#bkType", c).value, prov = $("#bkProv", c).value, doc = $("#bkDoc", c).value.trim();
+    const title = $("#bkTitle", c).value.trim(), type = $("#bkType", c).value, prov = $("#bkProv", c).value, doc = $("#bkDoc", c).value.trim(), trip = $("#bkTrip", c).value;
     const patch = {};
+    if (trip !== "__") patch.tripMode = trip;
     if (title) patch.title = title;
     if (type !== "__") patch.jobType = type;
     if (prov !== "__") patch.province = prov;
@@ -567,8 +577,8 @@ function openBulkEdit() {
     if (!keys.length) return toast("ยังไม่ได้กรอกอะไรที่จะเปลี่ยน", "error");
     const todo = jobs.filter((j) => keys.some((k) => (j[k] || "") !== patch[k]));
     if (!todo.length) { closeModal(); return toast("งานที่เลือกมีค่าตรงกับที่กรอกอยู่แล้ว"); }
-    const lbl = { title: "ชื่องาน", jobType: "ประเภทงาน", province: "จังหวัด", docNo: "เลขที่เอกสาร" };
-    const sum = keys.map((k) => `${lbl[k]} → "${patch[k] || "ไม่ระบุ"}"`).join(" · ");
+    const lbl = { title: "ชื่องาน", jobType: "ประเภทงาน", province: "จังหวัด", docNo: "เลขที่เอกสาร", tripMode: "การเดินทาง" };
+    const sum = keys.map((k) => `${lbl[k]} → "${k === "tripMode" ? (patch[k] === "daytrip" ? "ไปกลับทุกวัน" : "ค้างคืน") : patch[k] || "ไม่ระบุ"}"`).join(" · ");
     closeModal();
     if (!(await confirmBox(`แก้ไข ${todo.length} งาน: ${sum}`, "ยืนยันแก้ไข"))) return;
     await applyBulkEdit(todo, patch);
@@ -656,7 +666,7 @@ function rxCrit() {
 }
 function rxRows(list) {
   return list.map((j, i) => ({
-    no: i + 1, date: rangeFull(j.startDate, j.endDate), days: daysBetween(j.startDate, j.endDate), title: j.title || "-", type: j.jobType || "-",
+    no: i + 1, date: rangeFull(j.startDate, j.endDate), days: daysBetween(j.startDate, j.endDate), trip: tripInfo(j).label, nights: tripInfo(j).nights, title: j.title || "-", type: j.jobType || "-",
     province: j.province || "-", docNo: j.docNo || "-", staff: (j.employeeIds || []).map(empName).join(", ") || "-",
     status: STATUSES[j.status || "planned"]?.label || "-", detail: j.detail || "",
   }));
@@ -666,13 +676,13 @@ function rxSummary(rows) {
   rows.forEach((r) => { const o = m.get(r.type) || { type: r.type, n: 0, days: 0 }; o.n++; o.days += r.days; m.set(r.type, o); });
   return [...m.values()].sort((a, b) => b.n - a.n);
 }
-const RX_COLS = [["no", "ลำดับ"], ["date", "วันที่ปฏิบัติงาน"], ["days", "จำนวนวัน"], ["title", "ชื่องาน / ลูกค้า"], ["type", "ประเภทงาน"], ["province", "จังหวัด"], ["docNo", "เลขที่เอกสาร"], ["staff", "ผู้ปฏิบัติงาน"], ["status", "สถานะ"], ["detail", "รายละเอียดงาน"]];
+const RX_COLS = [["no", "ลำดับ"], ["date", "วันที่ปฏิบัติงาน"], ["days", "จำนวนวัน"], ["trip", "การเดินทาง"], ["title", "ชื่องาน / ลูกค้า"], ["type", "ประเภทงาน"], ["province", "จังหวัด"], ["docNo", "เลขที่เอกสาร"], ["staff", "ผู้ปฏิบัติงาน"], ["status", "สถานะ"], ["detail", "รายละเอียดงาน"]];
 const rxStamp = () => { const d = new Date(); return `${fmtFull(isoOf(d))} เวลา ${pad(d.getHours())}:${pad(d.getMinutes())} น.`; };
 function rxDoc(list) {
   const rows = rxRows(list), sum = rxSummary(rows), totalDays = rows.reduce((s, r) => s + r.days, 0);
   return `<article class="rpt-doc">
     <header class="rpt-head"><div class="rpt-org">${esc(RPT_ORG)}</div><h2>${esc(RPT_TITLE)}</h2></header>
-    <table class="rpt-crit">${rxCrit().map(([k, v]) => `<tr><th>${esc(k)}</th><td>${esc(v)}</td></tr>`).join("")}<tr><th>จำนวนงานทั้งสิ้น</th><td><b>${rows.length}</b> งาน (รวม ${totalDays} วันทำงาน)</td></tr></table>
+    <table class="rpt-crit">${rxCrit().map(([k, v]) => `<tr><th>${esc(k)}</th><td>${esc(v)}</td></tr>`).join("")}<tr><th>จำนวนงานทั้งสิ้น</th><td><b>${rows.length}</b> งาน (รวม ${totalDays} วันทำงาน · ค้างคืนรวม ${rows.reduce((s, r) => s + r.nights, 0)} คืน)</td></tr></table>
     ${rows.length ? `<h3>สรุปตามประเภทงาน</h3>
     <table class="rpt-tbl rpt-sum"><thead><tr><th>ประเภทงาน</th><th class="c">จำนวนงาน</th><th class="c">รวมจำนวนวัน</th></tr></thead><tbody>
       ${sum.map((s) => `<tr><td>${esc(s.type)}</td><td class="c">${s.n}</td><td class="c">${s.days}</td></tr>`).join("")}
@@ -770,7 +780,7 @@ async function rxWorkbook(list) {
   const NAVY = "FF1F3A5F", PALE = "FFF1F5FB", font = (o = {}) => ({ name: "Tahoma", size: 10, ...o });
   const thin = { style: "thin", color: { argb: "FF9AA7BC" } }, box = { top: thin, left: thin, bottom: thin, right: thin };
   const ws = wb.addWorksheet("รายงานงาน", { views: [{ state: "frozen", ySplit: 9 }] });
-  const widths = [8, 27, 10, 36, 26, 17, 18, 42, 13, 54];
+  const widths = [8, 27, 10, 24, 36, 26, 17, 18, 42, 13, 54];
   ws.columns = widths.map((w) => ({ width: w }));
   const last = widths.length;
   const banner = (r, text, o) => { ws.mergeCells(r, 1, r, last); const c = ws.getCell(r, 1); c.value = text; c.font = font(o.font); c.alignment = { horizontal: o.align || "left", vertical: "middle" }; if (o.h) ws.getRow(r).height = o.h; };
@@ -779,7 +789,7 @@ async function rxWorkbook(list) {
   const crit = rxCrit();
   banner(3, `ประเภทงาน: ${crit[0][1]}     ช่วงเวลา: ${crit[1][1]}`, { font: { size: 10.5 }, h: 18 });
   banner(4, `สถานะงาน: ${crit[2][1]}     พนักงาน: ${crit[3][1]}`, { font: { size: 10.5 }, h: 18 });
-  banner(5, `จำนวนงานทั้งสิ้น ${rows.length} งาน (รวม ${totalDays} วันทำงาน)`, { font: { size: 10.5, bold: true }, h: 18 });
+  banner(5, `จำนวนงานทั้งสิ้น ${rows.length} งาน (รวม ${totalDays} วันทำงาน · ค้างคืนรวม ${rows.reduce((s, r) => s + r.nights, 0)} คืน)`, { font: { size: 10.5, bold: true }, h: 18 });
   banner(6, `ออกรายงานเมื่อ ${rxStamp()}  ·  ผู้ออกรายงาน: ${state.user.name}`, { font: { size: 9, color: { argb: "FF5B6678" } }, h: 16 });
   for (let c = 1; c <= last; c++) ws.getCell(7, c).border = { top: { style: "medium", color: { argb: NAVY } } };
   ws.getRow(8).height = 6;
@@ -797,7 +807,7 @@ async function rxWorkbook(list) {
   if (rows.length) ws.autoFilter = { from: { row: 9, column: 1 }, to: { row: endRow, column: last } };
   const tr = ws.getRow(endRow + 1);
   ws.mergeCells(endRow + 1, 1, endRow + 1, 2);
-  tr.getCell(1).value = "รวมทั้งสิ้น"; tr.getCell(3).value = totalDays; tr.getCell(4).value = `${rows.length} งาน`;
+  tr.getCell(1).value = "รวมทั้งสิ้น"; tr.getCell(3).value = totalDays; tr.getCell(4).value = `ค้างคืนรวม ${rows.reduce((s, r) => s + r.nights, 0)} คืน`; tr.getCell(5).value = `${rows.length} งาน`;
   for (let c = 1; c <= last; c++) { const x = tr.getCell(c); x.font = font({ bold: true }); x.border = box; x.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFDCE6F5" } }; x.alignment = { horizontal: c === 1 || c === 3 ? "center" : "left", vertical: "middle" }; }
   ws.pageSetup = { paperSize: 9, orientation: "landscape", fitToPage: true, fitToWidth: 1, fitToHeight: 0, margins: { left: 0.4, right: 0.4, top: 0.6, bottom: 0.7, header: 0.3, footer: 0.3 }, printTitlesRow: "9:9" };
   ws.headerFooter = { oddFooter: `&L${RPT_ORG}&Cหน้า &P / &N&R&D` };
@@ -869,6 +879,7 @@ function viewJobDetail(id) {
       <dl class="grid-dl">
         <div><dt>วันที่ไปทำงาน</dt><dd>${fmtDate(j.startDate)}</dd></div>
         <div><dt>วันที่กลับ</dt><dd>${fmtDate(j.endDate)} <span class="muted small">(${daysBetween(j.startDate, j.endDate)} วัน)</span></dd></div>
+        <div><dt>การเดินทาง</dt><dd>${esc(tripInfo(j).label)}</dd></div>
         <div><dt>เวลานัดออกเดินทาง</dt><dd>${j.departTime ? esc(j.departTime) + " น." : "-"}</dd></div>
         <div><dt>จังหวัด</dt><dd>${esc(j.province) || "-"}</dd></div>
         <div><dt>เลขที่เอกสาร</dt><dd>${esc(j.docNo) || "-"}</dd></div>
@@ -959,6 +970,7 @@ function jobLineText(j) {
     `🔸วันที่ไป : ${dmy(j.startDate)}`,
     `🔹วันที่เสร็จ : ${dmy(j.endDate || j.startDate)}`,
     `🕒เวลานัดหมาย : ${j.departTime || ""}`,
+    `🚗รูปแบบการเดินทาง : ${tripInfo(j).label}`,
     sep,
     `🏭มีงานที่ : ${j.title}`,
     `📄หมายเลขงาน : ${(j.docNo || "").trim()}`,
@@ -1085,6 +1097,13 @@ function viewJobForm(id) {
         <button type="button" class="datebtn" data-pick="end"><span data-datelabel="end"></span></button>
         <input type="hidden" name="endDate">
         <div id="dateSummary" class="summary" hidden></div>
+        <div id="tripWrap" class="trip-wrap" hidden>
+          <div class="jf-label">รูปแบบการเดินทาง (งานหลายวัน)</div>
+          <div class="seg">
+            <label><input type="radio" name="tripMode" value="overnight"><span><b>ค้างคืน</b><small id="tripNights"></small></span></label>
+            <label><input type="radio" name="tripMode" value="daytrip"><span><b>ไปกลับทุกวัน</b><small>ไม่ค้างคืน</small></span></label>
+          </div>
+        </div>
         <div class="jf-label">เวลานัดออกเดินทาง</div>
         <input type="time" name="departTime">`, 'id="sec-date"')}
 
@@ -1129,6 +1148,7 @@ function viewJobForm(id) {
       departTime: f.departTime.value, headcount: numOrNull(f.headcount.value), detail: f.detail.value.trim(),
       statusReason: ["postponed", "cancelled"].includes(f.status.value) ? f.statusReason.value.trim() : "",
       employeeIds: checkedEmps(),
+      tripMode: daysBetween(f.startDate.value, f.endDate.value || f.startDate.value) > 1 ? ($("input[name=tripMode]:checked", f) || {}).value || "overnight" : "",
     };
   }
   function fill(d) {
@@ -1143,6 +1163,7 @@ function viewJobForm(id) {
     f.status.value = d.status || "planned";
     f.statusReason.value = d.statusReason || "";
     f.headcount.value = d.headcount ?? "";
+    $$("input[name=tripMode]", f).forEach((r) => (r.checked = r.value === (d.tripMode === "daytrip" ? "daytrip" : "overnight")));
     selEmps = new Set(d.employeeIds || []);
   }
   fill(src);
@@ -1299,7 +1320,9 @@ function viewJobForm(id) {
     });
     const ds = $("#dateSummary");
     ds.hidden = !s;
-    if (s) ds.textContent = n > 1 ? `${dowDate(s)} → ${dowDate(e)} · ${n} วัน (ค้าง ${n - 1} คืน)` : `${dowDate(s)} · ไป-กลับวันเดียว`;
+    const day = (($("input[name=tripMode]:checked", f) || {}).value) === "daytrip";
+    $("#tripWrap").hidden = !(n > 1); $("#tripNights").textContent = n > 1 ? `ค้าง ${n - 1} คืน` : "";
+    if (s) ds.textContent = n > 1 ? `${dowDate(s)} → ${dowDate(e)} · ${n} วัน (${day ? "ไปกลับทุกวัน ไม่ค้างคืน" : `ค้าง ${n - 1} คืน`})` : `${dowDate(s)} · ไป-กลับวันเดียว`;
 
     const pl = $("#provBtnLabel");
     pl.textContent = f.province.value || "แตะเพื่อเลือกจังหวัด";
