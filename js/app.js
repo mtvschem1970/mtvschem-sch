@@ -1085,7 +1085,7 @@ function viewJobForm(id) {
         <button type="button" class="datebtn" id="provBtn"><span id="provBtnLabel" class="placeholder">แตะเพื่อเลือกจังหวัด</span></button>
         <select name="province" hidden><option value="">—</option>${PROVINCES.map((p) => opt(p, p)).join("")}</select>`, 'id="sec-title"')}
 
-      ${sec(2, "ประเภทงาน *", `
+      ${sec(2, "ประเภทงาน (ไม่บังคับ ใส่ภายหลังได้)", `
         <button type="button" class="datebtn" id="typeBtn"><span id="typeBtnLabel" class="placeholder">แตะเพื่อเลือกประเภทงาน</span></button>
         <div hidden>${[...JOB_TYPES, ...LEGACY_JOB_TYPES].map((t) => `<input type="radio" name="jobType" value="${esc(t.name)}">`).join("")}</div>`, 'id="sec-type"')}
 
@@ -1329,7 +1329,7 @@ function viewJobForm(id) {
     pl.classList.toggle("placeholder", !f.province.value);
     const jt = ($("input[name=jobType]:checked", f) || {}).value;
     const tl = $("#typeBtnLabel");
-    tl.textContent = jt || "แตะเพื่อเลือกประเภทงาน";
+    tl.textContent = jt || "แตะเพื่อเลือกประเภทงาน (ยังไม่เลือกก็ได้)";
     tl.classList.toggle("placeholder", !jt);
     const emps = checkedEmps();
     if (!headTouched) f.headcount.value = emps.length || "";
@@ -1396,7 +1396,6 @@ function viewJobForm(id) {
       toast(msg, "error");
     };
     if (!d.title) return fail("กรุณาใส่ชื่องาน / ลูกค้า", "sec-title");
-    if (!d.jobType) return fail("กรุณาเลือกประเภทงาน", "sec-type");
     if (!d.startDate) return fail("กรุณาเลือกวันที่ไปทำงาน", "sec-date");
     if (d.endDate < d.startDate) return fail("วันที่กลับต้องไม่ก่อนวันที่ไป", "sec-date");
     errP.hidden = true;
