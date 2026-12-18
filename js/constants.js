@@ -1,4 +1,4 @@
-﻿export const PROVINCES = ["กรุงเทพมหานคร","กระบี่","กาญจนบุรี","กาฬสินธุ์","กำแพงเพชร","ขอนแก่น","จันทบุรี","ฉะเชิงเทรา","ชลบุรี","ชัยนาท","ชัยภูมิ","ชุมพร","เชียงราย","เชียงใหม่","ตรัง","ตราด","ตาก","นครนายก","นครปฐม","นครพนม","นครราชสีมา","นครศรีธรรมราช","นครสวรรค์","นนทบุรี","นราธิวาส","น่าน","บึงกาฬ","บุรีรัมย์","ปทุมธานี","ประจวบคีรีขันธ์","ปราจีนบุรี","ปัตตานี","พะเยา","พระนครศรีอยุธยา","พังงา","พัทลุง","พิจิตร","พิษณุโลก","เพชรบุรี","เพชรบูรณ์","แพร่","ภูเก็ต","มหาสารคาม","มุกดาหาร","แม่ฮ่องสอน","ยโสธร","ยะลา","ร้อยเอ็ด","ระนอง","ระยอง","ราชบุรี","ลพบุรี","ลำปาง","ลำพูน","เลย","ศรีสะเกษ","สกลนคร","สงขลา","สตูล","สมุทรปราการ","สมุทรสงคราม","สมุทรสาคร","สระแก้ว","สระบุรี","สิงห์บุรี","สุโขทัย","สุพรรณบุรี","สุราษฎร์ธานี","สุรินทร์","หนองคาย","หนองบัวลำภู","อ่างทอง","อำนาจเจริญ","อุดรธานี","อุตรดิตถ์","อุทัยธานี","อุบลราชธานี"];
+export const PROVINCES = ["กรุงเทพมหานคร","กระบี่","กาญจนบุรี","กาฬสินธุ์","กำแพงเพชร","ขอนแก่น","จันทบุรี","ฉะเชิงเทรา","ชลบุรี","ชัยนาท","ชัยภูมิ","ชุมพร","เชียงราย","เชียงใหม่","ตรัง","ตราด","ตาก","นครนายก","นครปฐม","นครพนม","นครราชสีมา","นครศรีธรรมราช","นครสวรรค์","นนทบุรี","นราธิวาส","น่าน","บึงกาฬ","บุรีรัมย์","ปทุมธานี","ประจวบคีรีขันธ์","ปราจีนบุรี","ปัตตานี","พะเยา","พระนครศรีอยุธยา","พังงา","พัทลุง","พิจิตร","พิษณุโลก","เพชรบุรี","เพชรบูรณ์","แพร่","ภูเก็ต","มหาสารคาม","มุกดาหาร","แม่ฮ่องสอน","ยโสธร","ยะลา","ร้อยเอ็ด","ระนอง","ระยอง","ราชบุรี","ลพบุรี","ลำปาง","ลำพูน","เลย","ศรีสะเกษ","สกลนคร","สงขลา","สตูล","สมุทรปราการ","สมุทรสงคราม","สมุทรสาคร","สระแก้ว","สระบุรี","สิงห์บุรี","สุโขทัย","สุพรรณบุรี","สุราษฎร์ธานี","สุรินทร์","หนองคาย","หนองบัวลำภู","อ่างทอง","อำนาจเจริญ","อุดรธานี","อุตรดิตถ์","อุทัยธานี","อุบลราชธานี"];
 
 // ประเภทงาน + สีบนปฏิทิน (แก้สีได้ที่นี่)
 export const JOB_TYPES = [
@@ -28,13 +28,18 @@ export const typeEmoji = (name) => ([...JOB_TYPES, ...LEGACY_JOB_TYPES].find((t)
 export const typeHiddenInList = (name) => !!(JOB_TYPES.find((t) => t.name === name) || {}).hideInList;
 export const typeColor = (name) => ([...JOB_TYPES, ...LEGACY_JOB_TYPES].find((t) => t.name === name) || {}).color || "#475569";
 
-export const STATUSES = {
-  planned:     { label: "วางแผน",   color: "#475569" },
-  in_progress: { label: "กำลังทำ",  color: "#1d5fb4" },
-  done:        { label: "เสร็จแล้ว", color: "#1e7a45" },
-  postponed:   { label: "เลื่อน",    color: "#a8620a" },
-  cancelled:   { label: "ยกเลิก",   color: "#c0392b" },
-};
+// สถานะงาน: แอดมินปรับชื่อ/สี/อีโมจิ เพิ่ม-ลดได้ในหน้า ตั้งค่ารายการ (key ไม่เปลี่ยน) · 4 สถานะหลักระบบใช้ในการทำงาน จึงลบไม่ได้
+export const DEFAULT_STATUSES = [
+  { key: "planned",     label: "วางแผน",   color: "#475569", emoji: "" },
+  { key: "booked",      label: "จอง",      color: "#8b5cf6", emoji: "🔖" },
+  { key: "in_progress", label: "กำลังทำ",  color: "#1d5fb4", emoji: "" },
+  { key: "done",        label: "เสร็จแล้ว", color: "#1e7a45", emoji: "" },
+  { key: "postponed",   label: "เลื่อน",    color: "#a8620a", emoji: "" },
+  { key: "cancelled",   label: "ยกเลิก",   color: "#c0392b", emoji: "" },
+];
+export const CORE_STATUS_KEYS = ["planned", "done", "postponed", "cancelled"];
+export const STATUSES = Object.fromEntries(DEFAULT_STATUSES.map((s) => [s.key, { label: s.label, color: s.color, emoji: s.emoji }]));
+export const statusText = (s) => (s && s.emoji ? s.emoji + " " : "") + (s ? s.label : "");
 
 export const TEAMS = ["ทีมเสาร์ 1-3", "ทีมเสาร์ 2-4", "ทีมโปรเจค"];
 
@@ -103,6 +108,11 @@ export const WASH_ITEMS = ["Condenser", "Coolgen", "Air Cooler", "Oil Cooler", "
 export const DEFAULT_WASH_ITEMS = [...WASH_ITEMS];
 export const CHEMICALS = []; // รายชื่อเคมีที่ใช้ล้าง (แอดมินตั้งในหน้า ตั้งค่ารายการ)
 export function applySettings(s) {
+  let st = s && Array.isArray(s.statuses) && s.statuses.length ? s.statuses.filter((x) => x && x.key && x.label) : DEFAULT_STATUSES;
+  for (const c of DEFAULT_STATUSES) if (CORE_STATUS_KEYS.includes(c.key) && !st.some((x) => x.key === c.key)) st = [...st, c];
+  if (!(s && Array.isArray(s.statuses) && s.statuses.length)) st = DEFAULT_STATUSES;
+  for (const k of Object.keys(STATUSES)) delete STATUSES[k];
+  st.forEach((x) => { STATUSES[x.key] = { label: String(x.label), color: x.color || "#475569", emoji: String(x.emoji || "") }; });
   const types = s && Array.isArray(s.jobTypes) && s.jobTypes.length ? s.jobTypes : DEFAULT_JOB_TYPES;
   JOB_TYPES.splice(0, JOB_TYPES.length, ...types.map((t) => ({ name: String(t.name), color: t.color || "#475569", emoji: String(t.emoji || ""), hideInList: t.hideInList === true })));
   const names = new Set(JOB_TYPES.map((t) => t.name));

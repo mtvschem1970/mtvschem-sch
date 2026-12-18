@@ -1,6 +1,6 @@
 import { api, MODE } from "./data.js";
 import { DRIVE_UPLOAD_URL } from "./config.js";
-import { PROVINCES, JOB_TYPES, LEGACY_JOB_TYPES, typeHiddenInList, typeColor, typeEmoji, STATUSES, TEAMS, ROLES, COURSES, TRAINING_STATUS, DETAIL_SNIPPETS, LEVELS, XP_EXCLUDE_TYPES, DEFAULT_JOB_TYPES, DEFAULT_SNIPPETS, applySettings, PHOTO_PHASES, MAX_PHOTOS, WASH_ITEMS, DEFAULT_WASH_ITEMS, CHEMICALS } from "./constants.js";
+import { PROVINCES, JOB_TYPES, LEGACY_JOB_TYPES, typeHiddenInList, typeColor, typeEmoji, STATUSES, TEAMS, ROLES, COURSES, TRAINING_STATUS, DETAIL_SNIPPETS, LEVELS, XP_EXCLUDE_TYPES, DEFAULT_JOB_TYPES, DEFAULT_SNIPPETS, DEFAULT_STATUSES, CORE_STATUS_KEYS, statusText, applySettings, PHOTO_PHASES, MAX_PHOTOS, WASH_ITEMS, DEFAULT_WASH_ITEMS, CHEMICALS } from "./constants.js";
 
 /* ================================================================ helpers */
 const $ = (s, el = document) => el.querySelector(s);
@@ -398,7 +398,7 @@ function tripInfo(j) {
 const waitingDocNo = (j) => !(j.docNo || "").trim() && j.jobType !== "วันหยุด" && !["cancelled", "postponed"].includes(j.status);
 const noStaff = (j) => !(j.employeeIds || []).length && j.jobType !== "วันหยุด" && !["cancelled", "postponed"].includes(j.status);
 const docBadge = (j) => (j.urgent ? `<span class="status urgent">งานด่วน/แทรก</span>` : "") + (waitingDocNo(j) ? `<span class="status docwait">รอหมายเลข</span>` : "") + (noStaff(j) ? `<span class="status nostaff">ยังไม่มีการลิสต์รายชื่อ</span>` : "");
-const statusBadge = (s) => { const st = STATUSES[s || "planned"]; return st ? `<span class="status" style="--c:${st.color}">${st.label}</span>` : ""; };
+const statusBadge = (s) => { const st = STATUSES[s || "planned"] || (s ? { label: "(สถานะที่ลบแล้ว)", color: "#94a3b8" } : null); return st ? `<span class="status" style="--c:${st.color}">${esc(statusText(st))}</span>` : ""; };
 const typeChip = (t) => (t ? `<span class="chip" style="--c:${typeColor(t)}">${typeEmoji(t) ? esc(typeEmoji(t)) + " " : ""}${esc(t)}</span>` : "");
 // ชื่องานนำหน้าด้วยอีโมจิของประเภทงาน (แอดมินตั้งในหน้า ตั้งค่ารายการ — ไม่ตั้งก็ไม่แสดง)
 const tTitle = (j) => (typeEmoji(j.jobType) ? typeEmoji(j.jobType) + " " : "") + j.title;
@@ -457,7 +457,7 @@ function viewJobs() {
     <div class="filters">
       <input id="fq" type="search" placeholder="ค้นหา ชื่องาน / รายละเอียด / เลขที่เอกสาร / ชื่อพนักงาน" value="${esc(jf.q)}">
       <select id="ftype"><option value="">ทุกประเภทงาน</option>${[...JOB_TYPES, ...LEGACY_JOB_TYPES].map((t) => opt(t.name, t.name, jf.type)).join("")}</select>
-      <select id="fstatus"><option value="">ทุกสถานะ</option>${Object.entries(STATUSES).map(([k, s]) => opt(k, s.label, jf.status)).join("")}</select>
+      <select id="fstatus"><option value="">ทุกสถานะ</option>${Object.entries(STATUSES).map(([k, s]) => opt(k, statusText(s), jf.status)).join("")}</select>
       <input id="fmonth" type="month" value="${esc(jf.month)}" title="กรองตามเดือน">
       <select id="fmiss" title="ค้นหางานที่ยังกรอกข้อมูลไม่ครบ"><option value="">ตรวจความครบถ้วนของข้อมูล</option><option value="any" ${jf.miss === "any" ? "selected" : ""}>งานที่ข้อมูลไม่ครบ (เอกสาร/พนักงาน/ประเภท/จังหวัด)${missCount("any")}</option>${Object.entries(MISS).map(([k, v]) => opt(k, `ยังไม่มี${k === "report" ? " " : ""}${v}${missCount(k)}`, jf.miss)).join("")}</select>
       ${state.user.employeeId ? `<label class="chk"><input type="checkbox" id="fmine" ${jf.mine ? "checked" : ""}> งานของฉัน</label>` : "<span></span>"}
@@ -711,7 +711,7 @@ function viewExport() {
         <label class="rx-m" ${rx.mode === "month" ? "" : "hidden"}>ถึงเดือน<input type="month" id="rxM2" value="${esc(rx.m2)}"></label>
         <label class="rx-y" ${rx.mode === "year" ? "" : "hidden"}>ตั้งแต่ปี<select id="rxY1">${yopt(rx.y1)}</select></label>
         <label class="rx-y" ${rx.mode === "year" ? "" : "hidden"}>ถึงปี<select id="rxY2">${yopt(rx.y2)}</select></label>
-        <label>สถานะงาน<select id="rxStatus"><option value="">ทุกสถานะ</option>${Object.entries(STATUSES).map(([k, s]) => opt(k, s.label, rx.status)).join("")}</select></label>
+        <label>สถานะงาน<select id="rxStatus"><option value="">ทุกสถานะ</option>${Object.entries(STATUSES).map(([k, s]) => opt(k, statusText(s), rx.status)).join("")}</select></label>
         <label>พนักงาน<select id="rxEmp"><option value="">ทุกคน</option>${[...state.employees].sort((a, b) => a.name.localeCompare(b.name, "th")).map((e) => opt(e.id, e.name, rx.emp)).join("")}</select></label>
       </div>
       <div class="rpt-quick"><span class="muted small">เลือกด่วน:</span><button type="button" class="btn sm" data-q="month">เดือนนี้</button><button type="button" class="btn sm" data-q="year">ปีนี้</button><button type="button" class="btn sm" data-q="all">ทั้งหมด</button></div>
@@ -1120,7 +1120,7 @@ function viewJobForm(id) {
         <summary>ข้อมูลเพิ่มเติม <span class="muted small">(เลขที่เอกสาร · สถานะ · จำนวนคน)</span></summary>
         <div class="form">
           <label>เลขที่เอกสาร<input name="docNo"></label>
-          <label>สถานะ<select name="status">${Object.entries(STATUSES).map(([k, s]) => opt(k, s.label)).join("")}</select></label>
+          <label>สถานะ<select name="status">${Object.entries(STATUSES).map(([k, s]) => opt(k, statusText(s))).join("")}</select></label>
           <label>จำนวนพนักงาน<input type="number" name="headcount" min="0" max="99" inputmode="numeric"><span class="hint">ใส่ให้อัตโนมัติตามจำนวนที่เลือก</span></label>
           <label id="reasonWrap">เหตุผลที่เลื่อน / ยกเลิก<input name="statusReason"></label>
         </div>
@@ -1421,7 +1421,7 @@ function viewReport(id) {
     <a class="back" href="#/job/${esc(id)}">← กลับ</a>
     <div class="page-head"><div><h1>Report: ${esc(tTitle(j))}</h1><div class="sub muted">${fmtRange(j.startDate, j.endDate)}</div></div></div>
     <form id="repForm" class="panel form" novalidate>
-      <label>สถานะงาน<select name="status">${Object.entries(STATUSES).map(([k, s]) => opt(k, s.label, j.status === "planned" || !j.status ? "done" : j.status)).join("")}</select></label>
+      <label>สถานะงาน<select name="status">${Object.entries(STATUSES).map(([k, s]) => opt(k, statusText(s), j.status === "planned" || !j.status ? "done" : j.status)).join("")}</select></label>
       <label id="reasonWrap">เหตุผล (เลื่อน/ยกเลิก)<input name="statusReason" value="${esc(j.statusReason)}"></label>
       <div class="full">
         <label>พิกัด GPS <span class="hint">— บันทึกเฉพาะตอนอยู่ที่โรงงานลูกค้า</span></label>
@@ -2046,11 +2046,12 @@ const userErr = (e) => USER_ERR[e.code] || USER_ERR[String(e.message).split(" ")
 /* ================================================================ ตั้งค่ารายการ (แอดมิน) */
 function viewSettings() {
   if (!can.admin()) return denied();
-  let types = JOB_TYPES.map((t) => ({ ...t })), snips = [...DETAIL_SNIPPETS], wash = [...WASH_ITEMS], chems = [...CHEMICALS];
+  let sts = Object.entries(STATUSES).map(([key, s]) => ({ key, ...s })), types = JOB_TYPES.map((t) => ({ ...t })), snips = [...DETAIL_SNIPPETS], wash = [...WASH_ITEMS], chems = [...CHEMICALS];
   let icon = state.settings?.icon || "", iconSize = state.settings?.iconSize || 256, iconBg = state.settings?.iconBg || "#ffffff", appName = state.settings?.appName || "";
   const LOCKED = new Set(XP_EXCLUDE_TYPES); // ชื่อที่ระบบใช้คำนวณเลเวล/วันหยุด — เปลี่ยนสีได้ แต่ลบ/เปลี่ยนชื่อไม่ได้
   const sync = () => {
     $$("[data-ti]").forEach((r) => { const t = types[+r.dataset.ti]; t.name = $("[data-tn]", r).value; t.color = $("[data-tc]", r).value; t.emoji = firstGlyph($("[data-te]", r).value); t.hideInList = $("[data-th]", r).checked; });
+    $$("[data-sti]").forEach((r) => { const s = sts[+r.dataset.sti]; s.label = $("[data-sn]", r).value; s.color = $("[data-sc]", r).value; s.emoji = firstGlyph($("[data-se]", r).value); });
     $$("[data-si]").forEach((r) => { snips[+r.dataset.si] = $("input", r).value; });
     $$("[data-wi]").forEach((r) => { wash[+r.dataset.wi] = $("input", r).value; });
     $$("[data-ci]").forEach((r) => { chems[+r.dataset.ci] = $("input", r).value; });
@@ -2075,6 +2076,19 @@ function viewSettings() {
         </div>`).join("")}
         <button type="button" class="btn sm" id="tAdd">+ เพิ่มประเภทงาน</button>
         <p class="muted small" style="margin-top:.6rem">ประเภท ${[...LOCKED].map(esc).join(" / ")} ระบบใช้คำนวณเลเวลพนักงาน จึงลบหรือเปลี่ยนชื่อไม่ได้</p>
+      </div>
+      <div class="panel">
+        <h2 style="margin-top:0">สถานะงาน</h2>
+        <p class="muted small">ปรับชื่อ สี และอีโมจิ (ช่องกลาง) ของสถานะได้ · เพิ่มสถานะใหม่หรือลบสถานะที่ไม่ใช้ได้ · สถานะ ${CORE_STATUS_KEYS.map((k) => esc(DEFAULT_STATUSES.find((d) => d.key === k).label)).join(" / ")} ระบบใช้ในการทำงาน จึงลบไม่ได้ (แก้ชื่อ/สีได้) · ลบสถานะที่ยังมีงานใช้อยู่ งานนั้นจะแสดง "(สถานะที่ลบแล้ว)" จนกว่าจะแก้ไขงาน</p>
+        ${sts.map((s, i) => `<div class="set-row" data-sti="${i}">
+          <input type="color" data-sc value="${esc(s.color)}" aria-label="สี">
+          <input type="text" data-se class="emoji-in" value="${esc(s.emoji || "")}" placeholder="🙂" title="อีโมจิหน้าชื่อสถานะ (ไม่ใส่ก็ได้)" aria-label="อีโมจิ">
+          <input type="text" data-sn value="${esc(s.label)}" placeholder="ชื่อสถานะ">
+          <button type="button" class="btn sm" data-act="stup" data-i="${i}" aria-label="เลื่อนขึ้น">↑</button>
+          <button type="button" class="btn sm" data-act="stdown" data-i="${i}" aria-label="เลื่อนลง">↓</button>
+          ${CORE_STATUS_KEYS.includes(s.key) ? `<span class="btn sm" style="visibility:hidden">✕</span>` : `<button type="button" class="btn sm" data-act="stdel" data-i="${i}" aria-label="ลบ">✕</button>`}
+        </div>`).join("")}
+        <button type="button" class="btn sm" id="stAdd">+ เพิ่มสถานะ</button>
       </div>
       <div class="panel">
         <h2 style="margin-top:0">รายละเอียดงานที่ทำบ่อย</h2>
@@ -2127,14 +2141,20 @@ function viewSettings() {
         <p class="muted small">กดเมื่อมีการแก้ไขงานเก่า หรือเมื่อผ่านไปนานแล้ว (เพื่อเลื่อนจุดตัดให้เป็น 1 ปีล่าสุด) มีผลกับทุกคนหลังโหลดหน้าเว็บใหม่</p>
       </div>
       <div class="form-actions"><button type="button" class="btn ghost" id="setReset">คืนค่าเริ่มต้น</button><button type="button" class="btn primary" id="setSave2">บันทึก</button></div>`;
-    $$("[data-act]").forEach((b) => (b.onclick = () => {
+    $$("[data-act]").forEach((b) => (b.onclick = async () => {
       sync(); const i = +b.dataset.i, a = b.dataset.act;
+      if (a === "stdel") {
+        const used = state.jobs.filter((j) => j.status === sts[i].key).length;
+        if (!(await confirmBox(`ลบสถานะ "${sts[i].label}"${used ? ` (มี ${used} งานใช้อยู่)` : ""}?`, "ลบสถานะ"))) return;
+      }
+      if (a === "stup") move(sts, i, -1); else if (a === "stdown") move(sts, i, 1); else if (a === "stdel") sts.splice(i, 1); else
       if (a === "tup") move(types, i, -1); else if (a === "tdown") move(types, i, 1); else if (a === "tdel") types.splice(i, 1);
       else if (a === "sup") move(snips, i, -1); else if (a === "sdown") move(snips, i, 1); else if (a === "sdel") snips.splice(i, 1);
       else if (a === "wup") move(wash, i, -1); else if (a === "wdown") move(wash, i, 1); else if (a === "wdel") wash.splice(i, 1);
       else if (a === "cup") move(chems, i, -1); else if (a === "cdown") move(chems, i, 1); else if (a === "cdel") chems.splice(i, 1);
       draw();
     }));
+    $("#stAdd").onclick = () => { sync(); sts.push({ key: "s_" + Math.random().toString(36).slice(2, 8), label: "", color: "#0e7490", emoji: "" }); draw(); $$("[data-sn]").pop().focus(); };
     $("#tAdd").onclick = () => { sync(); types.push({ name: "", color: "#475569", emoji: "" }); draw(); $$("[data-tn]").pop().focus(); };
     $("#cAdd").onclick = () => { sync(); chems.push(""); draw(); $$("[data-ci] input").pop().focus(); };
     $("#wAdd").onclick = () => { sync(); wash.push(""); draw(); $$("[data-wi] input").pop().focus(); };
@@ -2155,20 +2175,23 @@ function viewSettings() {
     };
     $("#setReset").onclick = async () => {
       if (!(await confirmBox("คืนรายการทั้งหมดเป็นค่าเริ่มต้น? (ต้องกดบันทึกอีกครั้งจึงจะมีผลจริง)", "คืนค่า"))) return;
-      types = DEFAULT_JOB_TYPES.map((t) => ({ ...t })); snips = [...DEFAULT_SNIPPETS]; wash = [...DEFAULT_WASH_ITEMS]; chems = []; draw();
+      sts = DEFAULT_STATUSES.map((s) => ({ ...s })); types = DEFAULT_JOB_TYPES.map((t) => ({ ...t })); snips = [...DEFAULT_SNIPPETS]; wash = [...DEFAULT_WASH_ITEMS]; chems = []; draw();
     };
     $$("#setSave, #setSave2").forEach((b) => (b.onclick = () => save(b)));
   }
   async function save(btn) {
     sync();
     const ty = types.map((t) => ({ name: t.name.trim(), color: t.color, emoji: t.emoji || "", hideInList: !!t.hideInList })), sn = snips.map((x) => x.trim()).filter(Boolean), wn = [...new Set(wash.map((x) => x.trim()).filter(Boolean))], cn = [...new Set(chems.map((x) => x.trim()).filter(Boolean))];
+    const stv = sts.map((s) => ({ key: s.key, label: s.label.trim(), color: s.color, emoji: s.emoji || "" }));
+    if (stv.some((s) => !s.label)) return toast("ชื่อสถานะห้ามว่าง", "error");
+    if (new Set(stv.map((s) => s.label)).size !== stv.length) return toast("มีชื่อสถานะซ้ำกัน", "error");
     if (!ty.length || ty.some((t) => !t.name)) return toast("ชื่อประเภทงานห้ามว่าง", "error");
     if (new Set(ty.map((t) => t.name)).size !== ty.length) return toast("มีชื่อประเภทงานซ้ำกัน", "error");
     const names = new Set(ty.map((t) => t.name));
     // ประเภทเดิมที่ถูกลบ/เปลี่ยนชื่อ → เก็บเป็นประเภทเก่า เพื่อให้งานเก่ายังมีสีและกรองได้
     const legacy = [...LEGACY_JOB_TYPES, ...JOB_TYPES].filter((t) => !names.has(t.name)).map((t) => ({ name: t.name, color: t.color, emoji: t.emoji || "" }));
     await busy(btn, async () => {
-      const data = { jobTypes: ty, snippets: sn, washItems: wn, chemicals: cn, legacyTypes: legacy, icon, iconSize, iconBg, appName: appName.trim(), updatedAt: new Date().toISOString(), updatedBy: state.user.name };
+      const data = { statuses: stv, jobTypes: ty, snippets: sn, washItems: wn, chemicals: cn, legacyTypes: legacy, icon, iconSize, iconBg, appName: appName.trim(), updatedAt: new Date().toISOString(), updatedBy: state.user.name };
       await api.set("settings", "lists", data);
       state.settings = { id: "lists", ...data }; applySettings(state.settings); applyAppIcon(state.settings);
       toast("บันทึกการตั้งค่าแล้ว"); location.hash = "#/users";
