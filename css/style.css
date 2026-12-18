@@ -616,3 +616,41 @@ html[data-theme="dark"] .ia.copy:hover, html[data-theme="dark"] .ia.edit:hover, 
 .trip-chip.night { color: #6d28d9; }
 :root[data-theme="dark"] .trip-chip.day { color: #5eead4; }
 :root[data-theme="dark"] .trip-chip.night { color: #c4b5fd; }
+
+/* ---- หน้าข้อมูลรวม: การ์ดแบบเรียบ อ่านง่ายบนมือถือ ---- */
+.filters { display: block; }
+.filters #fq { width: 100%; margin-bottom: .55rem; }
+.fmore > summary { display: none; list-style: none; cursor: pointer; padding: .65rem .9rem; border: 1px solid var(--line); border-radius: 10px; background: var(--card); font-weight: 600; min-height: 46px; align-items: center; }
+.fmore > summary::-webkit-details-marker { display: none; }
+.fmore > summary::after { content: "▾"; float: right; color: var(--muted); }
+.fmore[open] > summary::after { content: "▴"; }
+.fgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: .55rem; align-items: center; }
+.jc-top { display: flex; justify-content: space-between; align-items: center; gap: .5rem; }
+.jc-pills { display: flex; gap: .3rem; flex-wrap: wrap; justify-content: flex-end; }
+.job-card .jc-title { display: block; line-height: 1.35; margin: .15rem 0; font-size: 1.02rem; }
+.jc-meta { gap: .2rem .85rem; }
+.jc-type { display: inline-flex; align-items: center; gap: .35rem; font-weight: 600; color: var(--text, inherit); }
+.jc-type i { width: .6rem; height: .6rem; border-radius: 50%; background: var(--c); flex: none; }
+.jc-trip { font-weight: 600; }
+.jc-trip.night { color: #6d28d9; }
+.jc-trip.day { color: #0f766e; }
+:root[data-theme="dark"] .jc-trip.night { color: #c4b5fd; }
+:root[data-theme="dark"] .jc-trip.day { color: #5eead4; }
+.jc-warn { margin-top: .35rem; font-size: .8rem; font-weight: 600; color: #b45309; }
+:root[data-theme="dark"] .jc-warn { color: #fbbf24; }
+.job-item { position: relative; }
+.jc-more { display: none; }
+.sheet-acts { display: grid; gap: .6rem; margin-top: .8rem; }
+.sheet-acts .btn { min-height: 52px; justify-content: center; }
+@media (max-width: 760px) {
+  .fmore > summary { display: flex; }
+  .fmore[open] > summary { margin-bottom: .55rem; }
+  .fgrid { grid-template-columns: 1fr 1fr; }
+  .hide-m { display: none !important; }
+  .jc-actions { display: none; }
+  .jc-more { display: grid; place-items: center; position: absolute; right: .3rem; top: calc(var(--band, 0px) + .3rem); width: 44px; height: 44px; border: 0; background: transparent; font-size: 1.6rem; line-height: 1; color: var(--muted); border-radius: 12px; z-index: 2; }
+  .jc-top { padding-right: 2.4rem; }
+  .ph-band { font-size: 0; padding: 0; height: 6px; }
+  .ph-done, .ph-now { --band: 6px; }
+}
+@media (max-width: 760px) { .page-head > .actions .btn { min-height: 44px; } }

@@ -453,14 +453,16 @@ const jf = { q: "", type: "", status: "", month: "", miss: "", mine: false, page
 function missCount(k) { const n = state.jobs.filter((j) => { const m = missingOf(j); return k === "any" ? MISS_ANY.some((x) => m.includes(x)) : m.includes(k); }).length; return n ? ` — ${n} งาน` : ""; }
 function viewJobs() {
   view.innerHTML = `
-    <div class="page-head"><h1>ข้อมูลรวม</h1><div class="actions">${can.edit() ? `<a class="btn big" href="#/export" title="ออกรายงานเป็นไฟล์ PDF / Excel">${ICON.sheet}รายงาน PDF/Excel</a>` : ""}${can.admin() ? `<button type="button" class="btn big" id="selToggle" title="ติ๊กเลือกหลายงานแล้วเปลี่ยนประเภทงานทีเดียว">${ICON.check}เลือกหลายงาน</button>` : ""}${can.edit() ? `<a class="btn primary big" href="#/job/new">+ เพิ่มงาน</a>` : ""}</div></div>
+    <div class="page-head"><h1>ข้อมูลรวม</h1><div class="actions">${can.edit() ? `<a class="btn big" href="#/export" title="ออกรายงานเป็นไฟล์ PDF / Excel">${ICON.sheet}รายงาน<span class="hide-m">&nbsp;PDF/Excel</span></a>` : ""}${can.admin() ? `<button type="button" class="btn big" id="selToggle" title="ติ๊กเลือกหลายงานแล้วเปลี่ยนประเภทงานทีเดียว">${ICON.check}เลือกหลายงาน</button>` : ""}${can.edit() ? `<a class="btn primary big hide-m" href="#/job/new">+ เพิ่มงาน</a>` : ""}</div></div>
     <div class="filters">
       <input id="fq" type="search" placeholder="ค้นหา ชื่องาน / รายละเอียด / เลขที่เอกสาร / ชื่อพนักงาน" value="${esc(jf.q)}">
+      <details class="fmore" ${innerWidth > 760 || [jf.type, jf.status, jf.month, jf.miss, jf.mine].some(Boolean) ? "open" : ""}><summary>ตัวกรองเพิ่มเติม${[jf.type, jf.status, jf.month, jf.miss, jf.mine].filter(Boolean).length ? ` (ใช้อยู่ ${[jf.type, jf.status, jf.month, jf.miss, jf.mine].filter(Boolean).length})` : ""}</summary><div class="fgrid">
       <select id="ftype"><option value="">ทุกประเภทงาน</option>${[...JOB_TYPES, ...LEGACY_JOB_TYPES].map((t) => opt(t.name, t.name, jf.type)).join("")}</select>
       <select id="fstatus"><option value="">ทุกสถานะ</option>${Object.entries(STATUSES).map(([k, s]) => opt(k, statusText(s), jf.status)).join("")}</select>
       <input id="fmonth" type="month" value="${esc(jf.month)}" title="กรองตามเดือน">
       <select id="fmiss" title="ค้นหางานที่ยังกรอกข้อมูลไม่ครบ"><option value="">ตรวจความครบถ้วนของข้อมูล</option><option value="any" ${jf.miss === "any" ? "selected" : ""}>งานที่ข้อมูลไม่ครบ (เอกสาร/พนักงาน/ประเภท/จังหวัด)${missCount("any")}</option>${Object.entries(MISS).map(([k, v]) => opt(k, `ยังไม่มี${k === "report" ? " " : ""}${v}${missCount(k)}`, jf.miss)).join("")}</select>
       ${state.user.employeeId ? `<label class="chk"><input type="checkbox" id="fmine" ${jf.mine ? "checked" : ""}> งานของฉัน</label>` : "<span></span>"}
+      </div></details>
     </div>
     <div id="oldNote"></div>
     <div id="jobList"></div>
@@ -507,26 +509,48 @@ function filteredJobs() {
     .sort((a, b) => b.startDate.localeCompare(a.startDate) || a.title.localeCompare(b.title));
 }
 function jobCard(j) {
-  const n = (j.employeeIds || []).length, id = esc(j.id);
-  // ปุ่ม คัดลอก/แก้ไข/ลบ เห็นเฉพาะผู้ดูแลระบบและหัวหน้างาน
+  const n = (j.employeeIds || []).length, id = esc(j.id), tr = tripInfo(j);
+  // ปุ่ม คัดลอก/แก้ไข/ลบ เห็นเฉพาะผู้ดูแลระบบและหัวหน้างาน (จอใหญ่ = ปุ่มไอคอน · มือถือ = ปุ่ม ⋯ เปิดเมนู)
   const sel = jf.selMode && can.admin();
   const acts = sel ? `<div class="sel-wrap"><span class="sel-mark" aria-hidden="true">${ICON.check}</span></div>` : can.edit() ? `<div class="jc-actions">
       <button type="button" class="ia copy" data-jc="copy" data-id="${id}" title="คัดลอกไปวางใน LINE" aria-label="คัดลอกไปวางใน LINE">${ICON.copy}<span class="lbl">คัดลอก</span></button>
       <a class="ia edit" href="#/job/${id}/edit" title="แก้ไข" aria-label="แก้ไข">${ICON.edit}<span class="lbl">แก้ไข</span></a>
       <button type="button" class="ia del" data-jc="del" data-id="${id}" title="ลบ" aria-label="ลบ">${ICON.trash}<span class="lbl">ลบ</span></button>
-    </div>` : "";
-  // แถบสถานะบนหัวการ์ด: เลยวันกลับแล้ว = เขียว · อยู่ระหว่างวันไป-วันกลับของวันนี้ = เหลือง (ขอบซ้ายยังเป็นสีประเภทงานเหมือนเดิม; งานยกเลิก/เลื่อนไม่มีแถบ)
+    </div><button type="button" class="jc-more" data-jc="more" data-id="${id}" aria-label="เมนูงาน (คัดลอก / แก้ไข / ลบ)">⋯</button>` : "";
+  // แถบสถานะบนหัวการ์ด: เลยวันกลับแล้ว = เขียว · อยู่ระหว่างวันไป-วันกลับของวันนี้ = เหลือง (ขอบซ้ายยังเป็นสีประเภทงาน; งานยกเลิก/เลื่อนไม่มีแถบ)
   const td = today(), live = !["cancelled", "postponed"].includes(j.status);
   const phase = !live ? "" : (j.endDate || j.startDate) < td ? "ph-done" : j.startDate <= td ? "ph-now" : "";
+  // ข้อมูลที่ยังขาด รวมเป็นบรรทัดเดียว (แทนป้ายหลายอัน)
+  const warn = missingOf(j).filter((k) => k === "doc" || k === "staff" || (jf.miss && (jf.miss === "any" ? MISS_ANY.includes(k) : k === jf.miss))).map((k) => MISS[k]);
+  const pills = (j.urgent ? `<span class="status urgent">งานด่วน</span>` : "") + (j.status && j.status !== "planned" ? statusBadge(j.status) : "");
+  const meta = [
+    j.jobType ? `<span class="jc-type"><i></i>${typeEmoji(j.jobType) ? esc(typeEmoji(j.jobType)) + " " : ""}${esc(j.jobType)}</span>` : "",
+    j.province ? `<span>${esc(j.province)}</span>` : "",
+    n ? `<span>${n} คน</span>` : "",
+    tr.short ? `<span class="jc-trip ${tr.kind}">${tr.short}</span>` : "",
+    j.reportedAt ? `<span>✓ มี Report</span>` : "",
+  ].filter(Boolean).join("");
   return `<div class="job-item ${phase}${sel ? " selecting" : ""}${sel && jf.sel.has(j.id) ? " picked" : ""}" data-id="${id}" style="--c:${typeColor(j.jobType)}">${phase ? `<div class="ph-band">${phase === "ph-done" ? "เสร็จแล้ว" : "กำลังทำงานอยู่"}</div>` : ""}<a class="job-card ${esc(j.status)}" href="#/job/${id}">
-    <div class="jc-date">${fmtRange(j.startDate, j.endDate)}${j.departTime ? ` · นัด ${esc(j.departTime)} น.` : ""}</div>
-    <div class="jc-title"><span>${esc(tTitle(j))}</span>${j.status && j.status !== "planned" ? statusBadge(j.status) : ""}${docBadge(j)}</div>
+    <div class="jc-top"><span class="jc-date">${fmtRange(j.startDate, j.endDate)}${j.departTime ? ` · นัด ${esc(j.departTime)} น.` : ""}</span><span class="jc-pills">${pills}</span></div>
+    <div class="jc-title"><span>${esc(j.title)}</span></div>
     ${j.detail ? `<div class="jc-detail">${esc(j.detail)}</div>` : ""}
-    ${jf.miss ? `<div class="jc-miss">ยังไม่มี: ${missingOf(j).filter((k) => jf.miss === "any" ? MISS_ANY.includes(k) : k === jf.miss || MISS_ANY.includes(k)).map((k) => MISS[k]).join(" · ")}</div>` : ""}
-    <div class="jc-meta">${typeChip(j.jobType)}${tripInfo(j).short ? `<span class="trip-chip ${tripInfo(j).kind}">${tripInfo(j).short}</span>` : ""}${j.province ? `<span>${esc(j.province)}</span>` : ""}${n ? `<span>${n} คน</span>` : ""}${j.reportedAt ? `<span>มี Report แล้ว</span>` : ""}</div>
+    ${meta ? `<div class="jc-meta">${meta}</div>` : ""}
+    ${warn.length ? `<div class="jc-warn">⚠ ยังไม่มี: ${warn.join(" · ")}</div>` : ""}
   </a>${acts}</div>`;
 }
-function renderOldNote() {
+// เมนูงาน (มือถือ): คัดลอก / แก้ไข / ลบ
+function openJobMenu(j, btn) {
+  const c = openModal(`<h2 style="margin-top:0">${esc(j.title)}</h2><p class="muted small">${esc(fmtRange(j.startDate, j.endDate))}</p>
+    <div class="sheet-acts">
+      <button type="button" class="btn big copy" data-m="copy">${ICON.copy}คัดลอกไปวางใน LINE</button>
+      <a class="btn big" href="#/job/${esc(j.id)}/edit">${ICON.edit}แก้ไข</a>
+      <button type="button" class="btn big danger" data-m="del">${ICON.trash}ลบ</button>
+      <button type="button" class="btn big ghost" data-x>ปิด</button>
+    </div>`);
+  $("[data-x]", c).onclick = closeModal;
+  $("[data-m=copy]", c).onclick = () => { closeModal(); copyJobText(j); };
+  $("[data-m=del]", c).onclick = async () => { closeModal(); if (await deleteJob(j, btn)) renderJobList(); };
+}function renderOldNote() {
   const el = $("#oldNote"); if (!el) return;
   el.innerHTML = state.fullJobs ? "" : fullPromise
     ? `<p class="muted small">กำลังโหลดงานเก่า…</p>`
@@ -622,7 +646,8 @@ async function applyBulkEdit(jobs, patch) {
     const j = findJob(b.dataset.id);
     if (!j) return;
     if (!can.edit()) return;
-    if (b.dataset.jc === "copy") copyJobText(j);
+    if (b.dataset.jc === "more") openJobMenu(j, b);
+    else if (b.dataset.jc === "copy") copyJobText(j);
     else if (await deleteJob(j, b)) renderJobList();
   }));
 }
