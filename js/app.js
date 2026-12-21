@@ -159,7 +159,7 @@ const AUDIT_FIELDS = {
   title: "ชื่องาน/ลูกค้า", province: "จังหวัด", jobType: "ประเภทงาน", docNo: "เลขที่เอกสาร", status: "สถานะ", statusReason: "เหตุผล",
   startDate: "วันที่ไป", endDate: "วันที่กลับ", departTime: "เวลานัดออกเดินทาง", headcount: "จำนวนคน", detail: "รายละเอียดงาน", employeeIds: "พนักงาน",
   actualDays: "จำนวนวันจริง", actualHeadcount: "จำนวนคนจริง", workStart: "เริ่มงานจริง", workEnd: "จบงานจริง", issues: "ปัญหา/หมายเหตุ", estCost: "ค่าใช้จ่ายโดยประมาณ",
-  empRanges: "ช่วงวันที่ของพนักงานแต่ละคน", transfers: "ประวัติการโอนคน", urgent: "งานด่วน/แทรก", tripMode: "รูปแบบการเดินทาง", gpsLat: "พิกัด (ละติจูด)", gpsLng: "พิกัด (ลองจิจูด)", washCounts: "อุปกรณ์ที่ล้าง", washUse: "น้ำ/เคมีที่ใช้ล้าง", photos: "รูปประกอบ", driveFolderUrl: "โฟลเดอร์รูป", leadName: "หัวหน้างานจัดทีม", dayPlan: "แผนงานรายวัน", schedule: "ตารางแผนงาน", scheduleTitle: "หัวเรื่องตารางแผนงาน", dayReport: "บันทึกงานรายวัน", dayReportSrc: "ที่มาบันทึกรายวัน",
+  empRanges: "ช่วงวันที่ของพนักงานแต่ละคน", transfers: "ประวัติการโอนคน", urgent: "งานด่วน/แทรก", tripMode: "รูปแบบการเดินทาง", gpsLat: "พิกัด (ละติจูด)", gpsLng: "พิกัด (ลองจิจูด)", washCounts: "อุปกรณ์ที่ล้าง", washUse: "น้ำ/เคมีที่ใช้ล้าง", photos: "รูปประกอบ", driveFolderUrl: "โฟลเดอร์รูป", leadName: "หัวหน้างานจัดทีม", dayPlan: "แผนงานรายวัน", workDates: "วันที่เข้างาน", schedule: "ตารางแผนงาน", scheduleTitle: "หัวเรื่องตารางแผนงาน", dayReport: "บันทึกงานรายวัน", dayReportSrc: "ที่มาบันทึกรายวัน",
 };
 const AUDIT_SKIP = new Set(["leadUid", "updatedAt", "updatedBy", "createdAt", "createdBy", "reportedAt", "reportedBy"]);
 const AUDIT_ACTIONS = { create: "สร้างงาน", update: "แก้ไขแผนงาน", report: "บันทึก Report", delete: "ลบงาน", import: "นำเข้าข้อมูล", backup: "สำรองข้อมูล", restore: "กู้คืนข้อมูล", transfer: "โอนคนระหว่างงาน" };
@@ -169,6 +169,7 @@ function auditVal(k, v) {
   if (k === "status") return STATUSES[v]?.label || String(v);
   if (k === "tripMode") return v === "daytrip" ? "ไปกลับทุกวัน (ไม่ค้างคืน)" : "ค้างคืน";
   if (k === "schedule") return (v || []).map((r, i) => `${i + 1}. ${r.t}`).join(" / ") || "-";
+  if (k === "workDates") return (v || []).map(shortDay).join(", ") || "ทุกวันในช่วง";
   if (k === "dayReportSrc") return v === "plan" ? "อ้างอิงจากแผน" : "ลงบันทึกเอง";
   if (k === "dayPlan" || k === "dayReport") return (v || []).map((t, i) => `วันที่ ${i + 1}: ${t || "-"}`).join(" / ") || "-";
   if (k === "photos") return PHOTO_PHASES.map((p) => `${p.label} ${(v[p.key] || []).length}`).join(" / ");
@@ -396,12 +397,23 @@ const denied = () => (view.innerHTML = `<div class="panel empty">บัญชี
 
 /* ================================================================ shared bits */
 // งานที่ยังไม่มีเลขที่เอกสาร (ไม่นับวันหยุด งานที่ยกเลิก/เลื่อน)
+// วันที่เข้างานจริง: ปกติทุกวันตั้งแต่วันไปถึงวันกลับ · งานที่เข้าเป็นช่วง ๆ เก็บเฉพาะวันไว้ใน workDates
+function rangeDates(s, e) {
+  const out = [];
+  if (s) for (let d = s; d <= (e || s) && out.length < 366; d = addDays(d, 1)) out.push(d);
+  return out;
+}
+const jobDates = (j) => (j.workDates?.length ? j.workDates.filter((d) => d >= j.startDate && d <= (j.endDate || j.startDate)) : rangeDates(j.startDate, j.endDate));
+// รวมวันติดกันเป็นช่วง [[เริ่ม, จบ], ...]
+const dateBlocks = (dates) => dates.reduce((out, d) => { const last = out[out.length - 1]; if (last && addDays(last[1], 1) === d) last[1] = d; else out.push([d, d]); return out; }, []);
+const datesLabel = (j) => dateBlocks(jobDates(j)).map(([s, e]) => shortRange(s, e)).join(", ");
+const jobEvents = (j, ev) => dateBlocks(jobDates(j)).map(([s, e]) => ({ ...ev, start: s, end: addDays(e, 1) }));
 // รูปแบบการเดินทางของงานหลายวัน: ค้างคืน (ค่าเริ่มต้น) หรือ ไปกลับทุกวัน (ไม่ค้างคืน) · งานวันเดียวถือว่าไปกลับอยู่แล้ว
 function tripInfo(j) {
-  const n = daysBetween(j.startDate, j.endDate);
+  const dates = jobDates(j), n = dates.length, nights = n - dateBlocks(dates).length;
   if (!(n > 1)) return { kind: "single", nights: 0, label: "ไปกลับ (วันเดียว)", short: "" };
-  if (j.tripMode === "daytrip") return { kind: "day", nights: 0, label: "ไปกลับทุกวัน (ไม่ค้างคืน)", short: "ไปกลับ" };
-  return { kind: "night", nights: n - 1, label: `ค้างคืน ${n - 1} คืน`, short: `ค้าง ${n - 1} คืน` };
+  if (j.tripMode === "daytrip" || !nights) return { kind: "day", nights: 0, label: "ไปกลับทุกวัน (ไม่ค้างคืน)", short: "ไปกลับ" };
+  return { kind: "night", nights, label: `ค้างคืน ${nights} คืน`, short: `ค้าง ${nights} คืน` };
 }
 const waitingDocNo = (j) => !(j.docNo || "").trim() && j.jobType !== "วันหยุด" && !["cancelled", "postponed"].includes(j.status);
 const noStaff = (j) => !(j.employeeIds || []).length && j.jobType !== "วันหยุด" && !["cancelled", "postponed"].includes(j.status);
@@ -421,12 +433,11 @@ const shortDay = (iso) => { const [, m, d] = iso.split("-").map(Number); return 
 const shortRange = (s, e) => (!e || s === e ? shortDay(s) : s.slice(0, 7) === e.slice(0, 7) ? `${+s.slice(8, 10)}–${shortDay(e)}` : `${shortDay(s)} – ${shortDay(e)}`);
 // เทียบงานใหม่ (a) กับงานเดิม (b): null = ไม่ชนกัน, "chain" = ต่อเนื่อง, "conflict" = ซ้อนกัน
 function clashKind(a, b) {
-  const as = a.startDate, ae = a.endDate || as, bs = b.startDate, be = b.endDate || bs;
-  const lo = as > bs ? as : bs, hi = ae < be ? ae : be;
-  if (lo > hi) return null;
-  if (lo !== hi) return "conflict";
-  const edge = (d, s, e) => d === s || d === e;
-  return edge(lo, as, ae) && edge(lo, bs, be) ? "chain" : "conflict";
+  const da = jobDates(a), db = jobDates(b), set = new Set(db), common = da.filter((d) => set.has(d));
+  if (!common.length) return null;
+  if (common.length > 1) return "conflict";
+  const edge = (list) => common[0] === list[0] || common[0] === list[list.length - 1];
+  return edge(da) && edge(db) ? "chain" : "conflict";
 }
 // ช่วงวันที่ที่พนักงานแต่ละคนอยู่ในงานนี้: ปกติ = ช่วงของงาน แต่ถ้าถูกโอนระหว่างงานจะมี empRanges[eid] = { from?, to? } (null = ไม่ได้ร่วมงานเลย)
 function empSpan(j, eid) {
@@ -566,7 +577,7 @@ function jobCard(j) {
     </div><button type="button" class="jc-more" data-jc="more" data-id="${id}" aria-label="เมนูงาน (แชร์ / แก้ไข / ลบ)">⋯</button>` : "";
   // แถบสถานะบนหัวการ์ด: เลยวันกลับแล้ว = เขียว · อยู่ระหว่างวันไป-วันกลับของวันนี้ = เหลือง (ขอบซ้ายยังเป็นสีประเภทงาน; งานยกเลิก/เลื่อนไม่มีแถบ)
   const td = today(), live = !["cancelled", "postponed"].includes(j.status);
-  const phase = !live ? "" : (j.endDate || j.startDate) < td ? "ph-done" : j.startDate <= td ? "ph-now" : "";
+  const phase = !live ? "" : (j.endDate || j.startDate) < td ? "ph-done" : jobDates(j).includes(td) ? "ph-now" : "";
   // ข้อมูลที่ยังขาด รวมเป็นบรรทัดเดียว (แทนป้ายหลายอัน)
   const warn = (can.edit() ? missingOf(j) : []).filter((k) => k === "doc" || k === "staff" || (jf.miss && (jf.miss === "any" ? MISS_ANY.includes(k) : k === jf.miss))).map((k) => MISS[k]);
   const pills = (j.urgent ? `<span class="status urgent">งานด่วน</span>` : "") + (j.status && j.status !== "planned" ? statusBadge(j.status) : "");
@@ -579,7 +590,7 @@ function jobCard(j) {
   ].filter(Boolean).join("");
   if (waitingTeam(j)) warn.splice(warn.indexOf(MISS.staff), warn.includes(MISS.staff) ? 1 : 0);
   return `<div class="job-item ${phase}${sel ? " selecting" : ""}${sel && jf.sel.has(j.id) ? " picked" : ""}" data-id="${id}" style="--c:${typeColor(j.jobType)}">${phase ? `<div class="ph-band">${phase === "ph-done" ? "เสร็จแล้ว" : "กำลังทำงานอยู่"}</div>` : ""}<a class="job-card ${esc(j.status)}" href="#/job/${id}">
-    <div class="jc-top"><span class="jc-date">${fmtRange(j.startDate, j.endDate)}${j.departTime ? ` · นัด ${esc(j.departTime)} น.` : ""}</span><span class="jc-pills">${pills}</span></div>
+    <div class="jc-top"><span class="jc-date">${j.workDates?.length ? esc(datesLabel(j)) : fmtRange(j.startDate, j.endDate)}${j.departTime ? ` · นัด ${esc(j.departTime)} น.` : ""}</span><span class="jc-pills">${pills}</span></div>
     <div class="jc-title"><span>${esc(j.title)}</span></div>
     ${j.detail ? `<div class="jc-detail">${esc(j.detail)}</div>` : ""}
     ${meta ? `<div class="jc-meta">${meta}</div>` : ""}
@@ -743,7 +754,7 @@ function rxCrit() {
 }
 function rxRows(list) {
   return list.map((j, i) => ({
-    no: i + 1, date: rangeFull(j.startDate, j.endDate), days: daysBetween(j.startDate, j.endDate), trip: tripInfo(j).label, nights: tripInfo(j).nights, title: j.title || "-", type: j.jobType || "-",
+    no: i + 1, date: rangeFull(j.startDate, j.endDate) + (j.workDates?.length ? ` (เข้างาน ${datesLabel(j)})` : ""), days: jobDates(j).length, trip: tripInfo(j).label, nights: tripInfo(j).nights, title: j.title || "-", type: j.jobType || "-",
     province: j.province || "-", docNo: j.docNo || "-", staff: (j.employeeIds || []).map(empName).join(", ") || "-",
     status: STATUSES[j.status || "planned"]?.label || "-", detail: [j.detail || "", ...planDays(j).map((d) => `${fmtDate(d.date)}: ${d.text || "-"}`), ...planDays(j, j.dayReport || []).map((d) => `ทำจริง ${fmtDate(d.date)}: ${d.text || "-"}`)].filter(Boolean).join("\n"),
   }));
@@ -924,13 +935,13 @@ function viewCalendar() {
     headerToolbar: mobile ? { left: "title", right: "dayGridMonth,listMonth prev,next" } : { left: "prev,next today", center: "title", right: "dayGridMonth,listMonth" },
     dayHeaderFormat: { weekday: "short" },
     buttonText: { today: "วันนี้", month: "เดือน", list: "รายการ" },
-    events: state.jobs.map((j) => {
+    events: state.jobs.flatMap((j) => {
       const c = typeColor(j.jobType);
       const prefix = j.status === "cancelled" ? "[ยกเลิก] " : j.status === "postponed" ? "[เลื่อน] " : "";
-      return {
-        id: j.id, title: prefix + tTitle(j), start: j.startDate, end: addDays(j.endDate || j.startDate, 1), allDay: true,
+      return jobEvents(j, {
+        id: j.id, title: prefix + tTitle(j), allDay: true,
         backgroundColor: c, borderColor: c, classNames: ["ev-" + (j.status || "planned")],
-      };
+      });
     }),
     eventClick: (info) => { info.jsEvent.preventDefault(); location.hash = "#/job/" + info.event.id; },
   });
@@ -959,7 +970,8 @@ function viewJobDetail(id) {
       <h2>แผนงาน</h2>
       <dl class="grid-dl">
         <div><dt>วันที่ไปทำงาน</dt><dd>${fmtDate(j.startDate)}</dd></div>
-        <div><dt>วันที่กลับ</dt><dd>${fmtDate(j.endDate)} <span class="muted small">(${daysBetween(j.startDate, j.endDate)} วัน)</span></dd></div>
+        <div><dt>วันที่กลับ</dt><dd>${fmtDate(j.endDate)} <span class="muted small">(${j.workDates?.length ? "เข้างาน " : ""}${jobDates(j).length} วัน)</span></dd></div>
+        ${j.workDates?.length ? `<div><dt>วันที่เข้างาน</dt><dd>${esc(datesLabel(j))}</dd></div>` : ""}
         <div><dt>การเดินทาง</dt><dd>${esc(tripInfo(j).label)}</dd></div>
         <div><dt>เวลานัดออกเดินทาง</dt><dd>${j.departTime ? esc(j.departTime) + " น." : "-"}</dd></div>
         <div><dt>จังหวัด</dt><dd>${esc(j.province) || "-"}</dd></div>
@@ -1050,8 +1062,7 @@ async function copyJobText(j) {
 // แผนงานรายวัน: dayPlan[i] = งานของวันที่ i+1 นับจากวันไป (เลื่อนวันแล้วแผนตามไปด้วย)
 function planDays(j, plan = j.dayPlan || []) {
   if (!j.startDate || !plan.some((t) => t)) return [];
-  const n = Math.min(Math.max(daysBetween(j.startDate, j.endDate || j.startDate), 1), 31);
-  return Array.from({ length: n }, (_, i) => ({ date: addDays(j.startDate, i), text: plan[i] || "" }));
+  return jobDates(j).slice(0, 31).map((date, i) => ({ date, text: plan[i] || "" }));
 }
 const dayList = (days, markNow) => `<ol class="day-plan">${days.map((d, i) => `<li class="${markNow && d.date === today() ? "now" : ""}"><b>วันที่ ${i + 1} · ${dowDate(d.date)}</b><p class="pre">${esc(d.text) || "-"}</p></li>`).join("")}</ol>`;
 // ข้อความสรุปงานสำหรับวางใน LINE (รูปแบบประกาศงานของทีม)
@@ -1064,6 +1075,7 @@ function jobLineText(j) {
     "📣ประกาศงาน",
     `🔸วันที่ไป : ${dmy(j.startDate)}`,
     `🔹วันที่เสร็จ : ${dmy(j.endDate || j.startDate)}`,
+    ...(j.workDates?.length ? [`🗓วันที่เข้างาน : ${datesLabel(j)} (${jobDates(j).length} วัน)`] : []),
     `🕒เวลานัดหมาย : ${j.departTime || ""}`,
     `🚗รูปแบบการเดินทาง : ${tripInfo(j).label}`,
     sep,
@@ -1131,9 +1143,9 @@ function openDatePicker({ mode = "start", start, end, min, max, title, excludeId
     dayMaxEvents: 2, moreLinkClick: "popover",
     validRange: Object.keys(range).length ? range : undefined,
     events: (info, ok) => ok([
-      ...others().map((j) => ({
+      ...others().flatMap((j) => jobEvents(j, {
         title: (j.status === "cancelled" ? "[ยกเลิก] " : j.status === "postponed" ? "[เลื่อน] " : "") + tTitle(j),
-        start: j.startDate, end: addDays(j.endDate || j.startDate, 1), allDay: true,
+        allDay: true,
         backgroundColor: typeColor(j.jobType), borderColor: typeColor(j.jobType),
         classNames: ["ev-" + (j.status || "planned")],
       })),
@@ -1192,6 +1204,7 @@ function viewJobForm(id) {
         <div class="jf-label">วันที่กลับ</div>
         <button type="button" class="datebtn" data-pick="end"><span data-datelabel="end"></span></button>
         <input type="hidden" name="endDate">
+        <div id="daysWrap" class="days-wrap" hidden></div>
         <div id="dateSummary" class="summary" hidden></div>
         <div id="tripWrap" class="trip-wrap" hidden>
           <div class="jf-label">รูปแบบการเดินทาง (งานหลายวัน)</div>
@@ -1246,35 +1259,56 @@ function viewJobForm(id) {
     $$("input[name=leadPick]", box).forEach((r) => r.addEventListener("change", () => { lead = { uid: r.value, name: r.value ? list.find((p) => p.id === r.value).name : "" }; }));
   }
   if (can.admin()) loadPlanners().then(drawLead).catch(() => { const box = $("#leadBox"); if (box) box.innerHTML = `<span class="muted small">โหลดรายชื่อหัวหน้างานไม่สำเร็จ</span>`; });
+  /* ---------- เข้างานเป็นช่วง ๆ: ติ๊กเฉพาะวันที่เข้าจริงภายในช่วงวันไป–วันกลับ */
+  let custom = false, offDays = new Set(), daysKey = "";
+  const formRange = () => rangeDates(f.startDate.value, f.endDate.value || f.startDate.value);
+  const formDates = () => (custom ? formRange().filter((d) => !offDays.has(d)) : formRange());
+  function drawDays() {
+    const box = $("#daysWrap"), all = formRange(), usable = all.length > 2 && all.length <= 92;
+    if (!usable) custom = false;
+    const keyOf = () => [all[0], all.length, custom, [...offDays].join()].join("|");
+    if (keyOf() === daysKey) return;
+    daysKey = keyOf();
+    box.hidden = !usable;
+    box.innerHTML = !usable ? "" : `<label class="check"><input type="checkbox" id="customDays" ${custom ? "checked" : ""}><span><b>เข้างานเป็นช่วง ๆ</b> (ไม่ได้เข้าทุกวัน)</span></label>
+      ${custom ? `<div class="day-chips">${all.map((d) => `<label><input type="checkbox" data-wd="${d}" ${offDays.has(d) ? "" : "checked"}><span>${TH_DOW[parseIso(d).getDay()]} ${shortDay(d)}</span></label>`).join("")}</div>
+      <div class="sch-btns"><button type="button" class="btn sm" id="wkOnly">เฉพาะเสาร์–อาทิตย์</button><button type="button" class="btn sm" id="allDays">เลือกทุกวัน</button></div>` : ""}`;
+    $("#customDays", box)?.addEventListener("change", (e) => { custom = e.target.checked; });
+    $$("[data-wd]", box).forEach((c) => c.addEventListener("change", () => { c.checked ? offDays.delete(c.dataset.wd) : offDays.add(c.dataset.wd); daysKey = keyOf(); }));
+    $("#wkOnly", box)?.addEventListener("click", () => { offDays = new Set(all.filter((d) => ![0, 6].includes(parseIso(d).getDay()))); refresh(); });
+    $("#allDays", box)?.addEventListener("click", () => { offDays = new Set(); refresh(); });
+  }
   let plan = [...(src.dayPlan || [])], planKey = "";
   function planForSave() {
-    const s = f.startDate.value, n = s ? Math.min(Math.max(daysBetween(s, f.endDate.value || s), 1), 31) : plan.length;
+    const n = f.startDate.value ? Math.min(formDates().length, 31) : plan.length;
     const out = Array.from({ length: n }, (_, i) => (plan[i] || "").trim());
     return out.some((t) => t) ? out : [];
   }
   // ช่องกรอกแยกตามวัน (เฉพาะงานตั้งแต่ 2 วัน หรือมีแผนเดิมอยู่) — วาดใหม่เมื่อช่วงวันที่เปลี่ยนเท่านั้น
   function drawPlan() {
-    const box = $("#dayPlan"), s = f.startDate.value, e = f.endDate.value || s;
-    if (s + e === planKey) return;
-    planKey = s + e;
-    const n = s ? Math.min(daysBetween(s, e), 31) : 0;
+    const box = $("#dayPlan"), list = formDates().slice(0, 31), n = list.length;
+    if (list.join() === planKey) return;
+    planKey = list.join();
     box.hidden = !(n > 1 || (n === 1 && plan[0]));
-    box.innerHTML = box.hidden ? "" : `<div class="jf-label">แผนงานรายวัน <span class="muted small">(ไม่บังคับ · เว้นว่างวันที่ยังไม่รู้ได้)</span></div>${Array.from({ length: n }, (_, i) => `<label>วันที่ ${i + 1} · ${dowDate(addDays(s, i))}<textarea rows="2" data-day="${i}" placeholder="วันนั้นทำอะไร">${esc(plan[i] || "")}</textarea></label>`).join("")}`;
+    box.innerHTML = box.hidden ? "" : `<div class="jf-label">แผนงานรายวัน <span class="muted small">(ไม่บังคับ · เว้นว่างวันที่ยังไม่รู้ได้)</span></div>${Array.from({ length: n }, (_, i) => `<label>วันที่ ${i + 1} · ${dowDate(list[i])}<textarea rows="2" data-day="${i}" placeholder="วันนั้นทำอะไร">${esc(plan[i] || "")}</textarea></label>`).join("")}`;
     $$("textarea", box).forEach((t) => t.addEventListener("input", () => { plan[+t.dataset.day] = t.value; }));
   }
   function collect() {
     const days = planForSave();
+    const list = formDates(), first = list[0] || f.startDate.value, last = list[list.length - 1] || f.endDate.value || first;
+    const gaps = list.length > 0 && list.length < rangeDates(first, last).length;
     return {
+      ...(gaps || src.workDates?.length ? { workDates: gaps ? list : [] } : {}),
       ...(days.length || src.dayPlan?.length ? { dayPlan: days } : {}),
       title: f.title.value.trim(), province: f.province.value,
       jobType: ($("input[name=jobType]:checked", f) || {}).value || "",
       docNo: f.docNo.value.trim(), status: f.status.value,
-      startDate: f.startDate.value, endDate: f.endDate.value || f.startDate.value,
+      startDate: first, endDate: last,
       departTime: f.departTime.value, headcount: numOrNull(f.headcount.value), detail: f.detail.value.trim(),
       statusReason: ["postponed", "cancelled"].includes(f.status.value) ? f.statusReason.value.trim() : "",
       employeeIds: checkedEmps(),
       ...(can.admin() ? { leadUid: lead.uid, leadName: lead.name } : {}),
-      tripMode: daysBetween(f.startDate.value, f.endDate.value || f.startDate.value) > 1 ? ($("input[name=tripMode]:checked", f) || {}).value || "overnight" : "",
+      tripMode: list.length > 1 ? ($("input[name=tripMode]:checked", f) || {}).value || "overnight" : "",
     };
   }
   function fill(d) {
@@ -1292,6 +1326,9 @@ function viewJobForm(id) {
     $$("input[name=tripMode]", f).forEach((r) => (r.checked = r.value === (d.tripMode === "daytrip" ? "daytrip" : "overnight")));
     selEmps = new Set(d.employeeIds || []);
     lead = { uid: d.leadUid || "", name: d.leadName || "" }; drawLead();
+    custom = !!d.workDates?.length; daysKey = "";
+    offDays = new Set(custom ? formRange().filter((x) => !d.workDates.includes(x)) : []);
+    drawDays();
     plan = [...(d.dayPlan || [])]; planKey = ""; drawPlan();
   }
   fill(src);
@@ -1367,7 +1404,7 @@ function viewJobForm(id) {
     const hits = s ? state.jobs
       .filter((x) => x.id !== id && !["cancelled", "postponed"].includes(x.status) && x.jobType !== "วันหยุด" && (x.employeeIds || []).includes(eid))
       .map((x) => ({ x, sp: empSpan(x, eid) })).filter((h) => h.sp)
-      .map((h) => ({ x: h.x, sp: h.sp, kind: clashKind({ startDate: s, endDate: e }, h.sp) })).filter((h) => h.kind) : [];
+      .map((h) => ({ x: h.x, sp: h.sp, kind: clashKind({ startDate: s, endDate: e, workDates: formDates() }, { ...h.sp, workDates: h.x.workDates }) })).filter((h) => h.kind) : [];
     return { conflicts: hits.filter((h) => h.kind === "conflict"), chains: hits.filter((h) => h.kind === "chain") };
   }
   function empNotesHtml(eid, s, e) {
@@ -1380,7 +1417,7 @@ function viewJobForm(id) {
     const tmp = new Set(checkedEmps());
     const groups = [...TEAMS, ""].map((t) => [t, activeEmps().filter((x) => (t ? x.team === t : !TEAMS.includes(x.team)))]).filter(([, l]) => l.length);
     const c = openModal(`<h2>เลือกพนักงาน</h2>
-      <div class="summary" style="margin-bottom:.6rem">${s ? `ช่วงงาน ${esc(fmtRange(s, e))} · ${daysBetween(s, e)} วัน` : "ยังไม่ได้เลือกวันที่ จึงยังเช็คไม่ได้ว่าใครติดงาน"}</div>
+      <div class="summary" style="margin-bottom:.6rem">${s ? `ช่วงงาน ${esc(fmtRange(s, e))} · ${formDates().length} วัน` : "ยังไม่ได้เลือกวันที่ จึงยังเช็คไม่ได้ว่าใครติดงาน"}</div>
       <input type="search" id="mSearch" placeholder="ค้นหาชื่อพนักงาน" autocomplete="off">
       <div class="emp-pick">${groups.map(([team, list]) => `<div class="team-block" data-teamblock>
         <div class="team-row"><span class="team-name">${esc(team || "ไม่ระบุทีม")}</span><button type="button" class="btn-link" data-tg="${esc(team)}"></button></div>
@@ -1440,7 +1477,8 @@ function viewJobForm(id) {
   f.headcount.addEventListener("input", () => (headTouched = true));
   function refresh() {
     const s = f.startDate.value, e = f.endDate.value || s;
-    const n = s ? daysBetween(s, e) : 0;
+    drawDays();
+    const list = formDates(), n = list.length, nights = n - dateBlocks(list).length;
     $$("[data-datelabel]", f).forEach((sp) => {
       const v = sp.dataset.datelabel === "start" ? f.startDate.value : f.endDate.value;
       sp.textContent = v ? dowDate(v) : "แตะเพื่อเลือกวันที่";
@@ -1449,8 +1487,8 @@ function viewJobForm(id) {
     const ds = $("#dateSummary");
     ds.hidden = !s;
     const day = (($("input[name=tripMode]:checked", f) || {}).value) === "daytrip";
-    $("#tripWrap").hidden = !(n > 1); $("#tripNights").textContent = n > 1 ? `ค้าง ${n - 1} คืน` : "";
-    if (s) ds.textContent = n > 1 ? `${dowDate(s)} → ${dowDate(e)} · ${n} วัน (${day ? "ไปกลับทุกวัน ไม่ค้างคืน" : `ค้าง ${n - 1} คืน`})` : `${dowDate(s)} · ไป-กลับวันเดียว`;
+    $("#tripWrap").hidden = !(n > 1 && nights); $("#tripNights").textContent = n > 1 ? `ค้าง ${nights} คืน` : "";
+    if (s) ds.textContent = custom ? `เข้างาน ${n} วัน: ${dateBlocks(list).map(([a, b]) => shortRange(a, b)).join(", ")}` : n > 1 ? `${dowDate(s)} → ${dowDate(e)} · ${n} วัน (${day ? "ไปกลับทุกวัน ไม่ค้างคืน" : `ค้าง ${nights} คืน`})` : `${dowDate(s)} · ไป-กลับวันเดียว`;
 
     const pl = $("#provBtnLabel");
     pl.textContent = f.province.value || "แตะเพื่อเลือกจังหวัด";
@@ -1526,6 +1564,7 @@ function viewJobForm(id) {
     };
     if (!d.title) return fail("กรุณาใส่ชื่องาน / ลูกค้า", "sec-title");
     if (!d.startDate) return fail("กรุณาเลือกวันที่ไปทำงาน", "sec-date");
+    if (custom && !formDates().length) return fail("เลือกวันเข้างานอย่างน้อย 1 วัน", "sec-date");
     if (d.endDate < d.startDate) return fail("วันที่กลับต้องไม่ก่อนวันที่ไป", "sec-date");
     errP.hidden = true;
     const now = new Date().toISOString();
@@ -1546,17 +1585,17 @@ function viewSchedule(id) {
   if (!j) return notFound();
   const edit = can.edit();
   const rows = (j.schedule || []).map((r) => ({ t: r.t || "", note: r.note || "", s: r.s || 0, e: r.e || 0, k: r.k === "travel" ? "travel" : "work" }));
-  const jobDays = j.startDate ? Math.max(daysBetween(j.startDate, j.endDate || j.startDate), 1) : 1;
+  const workDays = jobDates(j), jobDays = workDays.length || 1;
   const days = Math.min(Math.max(jobDays, ...rows.map((r) => Math.floor(r.e / 2) + 1)), 31);
   let title = j.scheduleTitle ?? (j.detail || "").split("\n")[0];
   let dirty = false;
   const customer = [j.title, j.province ? "จ." + j.province : ""].filter(Boolean).join("  ");
-  const dates = Array.from({ length: days }, (_, i) => (j.startDate ? fmtDate(addDays(j.startDate, i)).replace(/ \d+$/, "") : ""));
-  const slots = (sel) => Array.from({ length: days * 2 }, (_, i) => opt(i, `วันที่ ${Math.floor(i / 2) + 1} ${i % 2 ? "บ่าย" : "เช้า"}`, sel)).join("");
+  const dates = Array.from({ length: days }, (_, i) => (workDays[i] ? (j.workDates?.length ? TH_DOW[parseIso(workDays[i]).getDay()] + " " : "") + shortDay(workDays[i]) : ""));
+  const slots = (sel) => Array.from({ length: days * 2 }, (_, i) => opt(i, `วันที่ ${Math.floor(i / 2) + 1}${dates[Math.floor(i / 2)] ? ` (${dates[Math.floor(i / 2)]})` : ""} ${i % 2 ? "บ่าย" : "เช้า"}`, sel)).join("");
 
   view.innerHTML = `
     <a class="back" href="#/job/${esc(id)}">← กลับ</a>
-    <div class="page-head"><h1>ตารางแผนงาน</h1><div class="sub muted">${esc(customer)} · ${fmtRange(j.startDate, j.endDate)}</div></div>
+    <div class="page-head"><h1>ตารางแผนงาน</h1><div class="sub muted">${esc(customer)} · ${j.workDates?.length ? esc(datesLabel(j)) : fmtRange(j.startDate, j.endDate)}</div></div>
     ${edit ? `<section class="panel form sch-form">
       <label class="full">หัวเรื่องของตาราง<input id="schTitle" value="${esc(title)}" placeholder="เช่น งานล้าง Condenser ด้วย High Jet และทำสี"></label>
       <div class="full" id="schRows"></div>
@@ -1656,7 +1695,7 @@ function viewReport(id) {
           <button type="button" class="btn" id="gpsBtn">ใช้ตำแหน่งปัจจุบัน</button>
         </div>
       </div>
-      <label>สรุปจำนวนวันที่ทำงาน<select name="actualDays"><option value="">—</option>${Array.from({ length: 24 }, (_, i) => opt(i + 1, i + 1, j.actualDays ?? daysBetween(j.startDate, j.endDate))).join("")}</select></label>
+      <label>สรุปจำนวนวันที่ทำงาน<select name="actualDays"><option value="">—</option>${Array.from({ length: 24 }, (_, i) => opt(i + 1, i + 1, j.actualDays ?? jobDates(j).length)).join("")}</select></label>
       <label>สรุปจำนวนคน<input type="number" name="actualHeadcount" min="0" value="${esc(j.actualHeadcount ?? (j.employeeIds || []).length)}"></label>
       <label>เวลาเริ่มงาน<input type="datetime-local" name="workStart" value="${esc(defStart)}"></label>
       <label>เวลาจบงาน<input type="datetime-local" name="workEnd" value="${esc(defEnd)}"></label>
@@ -1677,7 +1716,7 @@ function viewReport(id) {
   const syncReason = () => ($("#reasonWrap").hidden = !["postponed", "cancelled"].includes(f.status.value));
   f.status.addEventListener("change", syncReason); syncReason();
   /* ---------- บันทึกงานรายวัน: อ้างอิงแผนก่อนไปทำงาน หรือลงเอง */
-  const nDays = j.startDate ? Math.min(Math.max(daysBetween(j.startDate, j.endDate || j.startDate), 1), 31) : 0;
+  const workDays = jobDates(j).slice(0, 31), nDays = workDays.length;
   const plan = Array.from({ length: nDays }, (_, i) => (j.dayPlan || [])[i] || "");
   const hasPlan = plan.some((t) => t);
   const own = j.dayReportSrc === "own" ? [...(j.dayReport || [])] : [];
@@ -1690,8 +1729,8 @@ function viewReport(id) {
     box.innerHTML = `<div class="jf-label">บันทึกงานรายวัน <span class="muted small">(ไม่บังคับ)</span></div>
       <div class="lead-box">${[["plan", "อ้างอิงจากแผนก่อนไปทำงาน"], ["own", "ลงบันทึกเอง"]].map(([v, t]) => `<label><input type="radio" name="repSrc" value="${v}" ${v === repSrc ? "checked" : ""} ${v === "plan" && !hasPlan ? "disabled" : ""}><span>${t}</span></label>`).join("")}</div>
       ${hasPlan ? "" : `<p class="muted small">งานนี้ไม่ได้กรอกแผนรายวันไว้ จึงอ้างอิงแผนไม่ได้</p>`}
-      ${repSrc === "plan" ? dayList(plan.map((text, i) => ({ date: addDays(j.startDate, i), text })))
-        : `<div class="day-form">${plan.map((p, i) => `<label>วันที่ ${i + 1} · ${dowDate(addDays(j.startDate, i))}${p ? `<span class="muted small pre">แผน: ${esc(p)}</span>` : ""}<textarea rows="2" data-day="${i}" placeholder="วันนั้นทำอะไรไปบ้าง">${esc(own[i] || "")}</textarea></label>`).join("")}</div>`}`;
+      ${repSrc === "plan" ? dayList(plan.map((text, i) => ({ date: workDays[i], text })))
+        : `<div class="day-form">${plan.map((p, i) => `<label>วันที่ ${i + 1} · ${dowDate(workDays[i])}${p ? `<span class="muted small pre">แผน: ${esc(p)}</span>` : ""}<textarea rows="2" data-day="${i}" placeholder="วันนั้นทำอะไรไปบ้าง">${esc(own[i] || "")}</textarea></label>`).join("")}</div>`}`;
     $$("input[name=repSrc]", box).forEach((r) => r.addEventListener("change", () => { repSrc = r.value; drawDayRep(); }));
     $$("textarea[data-day]", box).forEach((t) => t.addEventListener("input", () => { own[+t.dataset.day] = t.value; }));
   }
@@ -2115,7 +2154,7 @@ function xpDays(j, yesterday, eid) {
   const sp = eid ? empSpan(j, eid) : { startDate: j.startDate, endDate: j.endDate || j.startDate };   // นับตามช่วงที่พนักงานคนนั้นอยู่ในงานจริง (กรณีโอนระหว่างงาน)
   if (!sp || XP_EXCLUDE_TYPES.includes(j.jobType) || ["cancelled", "postponed"].includes(j.status) || sp.startDate > yesterday) return null;
   const end = sp.endDate < yesterday ? sp.endDate : yesterday;
-  return daysBetween(sp.startDate, end);
+  return jobDates(j).filter((d) => d >= sp.startDate && d <= end).length;
 }
 // คำนวณเลเวลได้โดยไม่ต้องโหลดงานเก่า: มียอดสะสมของงานก่อนจุดตัด (xpBase) ที่ตรงกับช่วงที่โหลดอยู่
 const levelsReady = () => state.fullJobs || (!!state.xpBase && state.xpBase.cutoff === state.jobsCutoff);
@@ -2209,7 +2248,7 @@ function viewEmployeeDetail(id) {
   if (!e) return notFound();
   const jobs = state.jobs.filter((j) => (j.employeeIds || []).includes(id)).sort((a, b) => b.startDate.localeCompare(a.startDate));
   const thisMonth = today().slice(0, 7);
-  const daysThisMonth = jobs.filter((j) => j.startDate.startsWith(thisMonth) && !["cancelled", "postponed"].includes(j.status)).reduce((s, j) => { const sp = empSpan(j, id); return s + (sp ? daysBetween(sp.startDate, sp.endDate) : 0); }, 0);
+  const daysThisMonth = jobs.filter((j) => j.startDate.startsWith(thisMonth) && !["cancelled", "postponed"].includes(j.status)).reduce((s, j) => { const sp = empSpan(j, id); return s + (sp ? jobDates(j).filter((d) => d >= sp.startDate && d <= sp.endDate).length : 0); }, 0);
   const tel = (e.phone || "").replace(/[^\d+]/g, "");
   const L = empLevel(id);
   view.innerHTML = `

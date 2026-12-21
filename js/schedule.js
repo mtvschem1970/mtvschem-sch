@@ -35,7 +35,7 @@ export async function loadFonts() {
 
 // opt: { title, customer, rows, days, dates: ["1 ก.พ.", ...] }
 export function drawSchedule({ title, customer, rows, days, dates }) {
-  const W_NO = 52, W_TASK = 360, W_DATE = 78, W_DAY = 60, PAD = 24;
+  const W_NO = 52, W_TASK = 360, W_DATE = 86, W_DAY = 70, PAD = 24;
   const left = W_NO + W_TASK + W_DATE * 2;
   const width = Math.max(left + W_DAY * days, 900) + PAD * 2;
   const dayW = days ? (width - PAD * 2 - left) / days : W_DAY;
