@@ -735,3 +735,4 @@ html[data-theme="dark"] .status[style] { color: color-mix(in srgb, var(--c) 45%,
 html[data-theme="dark"] .btn.copy, html[data-theme="dark"] .ia.copy { color: #6fd6a3; border-color: #2f6b4c; }
 .sch-view p { color: #526176; }
 html[data-theme="dark"] .seg small { color: #b4c1d2; }
+.form .chk, .modal-card .chk { white-space: normal; }
