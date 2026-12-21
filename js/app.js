@@ -357,6 +357,7 @@ const routes = [
   [/^#\/users$/, viewUsers, "users"],
   [/^#\/import$/, viewImport, "users", "full"],
   [/^#\/export$/, viewExport, "jobs", "full"],
+  [/^#\/map$/, viewMap, "jobs"],
   [/^#\/settings$/, viewSettings, "users"],
   [/^#\/audit$/, viewAudit, "users"],
 ];
@@ -509,7 +510,7 @@ const jf = { q: "", type: "", status: "", month: "", miss: "", mine: false, page
 function missCount(k) { const n = state.jobs.filter((j) => { const m = missingOf(j); return k === "any" ? MISS_ANY.some((x) => m.includes(x)) : m.includes(k); }).length; return n ? ` — ${n} งาน` : ""; }
 function viewJobs() {
   view.innerHTML = `
-    <div class="page-head"><h1>ข้อมูลรวม</h1><div class="actions">${can.edit() ? `<a class="btn big" href="#/export" title="ออกรายงานเป็นไฟล์ PDF / Excel">${ICON.sheet}รายงาน<span class="hide-m">&nbsp;PDF/Excel</span></a>` : ""}${can.admin() ? `<button type="button" class="btn big" id="selToggle" title="ติ๊กเลือกหลายงานแล้วเปลี่ยนประเภทงานทีเดียว">${ICON.check}เลือกหลายงาน</button>` : ""}${can.edit() ? `<a class="btn primary big hide-m" href="#/job/new">+ เพิ่มงาน</a>` : ""}</div></div>
+    <div class="page-head"><h1>ข้อมูลรวม</h1><div class="actions">${can.edit() ? `<a class="btn big" href="#/export" title="ออกรายงานเป็นไฟล์ PDF / Excel">${ICON.sheet}รายงาน<span class="hide-m">&nbsp;PDF/Excel</span></a>` : ""}${can.admin() ? `<a class="btn big" href="#/map" title="ดูว่าไปจังหวัดไหนมาแล้วบ้าง">แผนที่งาน</a>` : ""}${can.admin() ? `<button type="button" class="btn big" id="selToggle" title="ติ๊กเลือกหลายงานแล้วเปลี่ยนประเภทงานทีเดียว">${ICON.check}เลือกหลายงาน</button>` : ""}${can.edit() ? `<a class="btn primary big hide-m" href="#/job/new">+ เพิ่มงาน</a>` : ""}</div></div>
     <div class="filters">
       <input id="fq" type="search" placeholder="ค้นหา ชื่องาน / รายละเอียด / เลขที่เอกสาร / ชื่อพนักงาน" value="${esc(jf.q)}">
       <details class="fmore" ${innerWidth > 760 || [jf.type, jf.status, jf.month, jf.miss, jf.mine].some(Boolean) ? "open" : ""}><summary>ตัวกรองเพิ่มเติม${[jf.type, jf.status, jf.month, jf.miss, jf.mine].filter(Boolean).length ? ` (ใช้อยู่ ${[jf.type, jf.status, jf.month, jf.miss, jf.mine].filter(Boolean).length})` : ""}</summary><div class="fgrid">
@@ -782,6 +783,157 @@ function rxDoc(list) {
     <footer class="rpt-foot">ออกรายงานเมื่อ ${esc(rxStamp())} · ผู้ออกรายงาน: ${esc(state.user.name)}<br>เอกสารนี้จัดทำจากระบบ MTVSCHEM SCH</footer>
   </article>`;
 }
+/* ---------- แผนที่งาน (แอดมินเท่านั้น): นับงานรายจังหวัดจากข้อมูลที่โหลดไว้แล้ว ไม่อ่าน Firestore เพิ่มในช่วง 1 ปีล่าสุด ---------- */
+const mapF = { from: "", to: "", type: "", emp: "", pick: "", zoom: 1 };
+const REGIONS = {
+  "ภาคเหนือ": "เชียงใหม่ ลำพูน ลำปาง อุตรดิตถ์ แพร่ น่าน พะเยา เชียงราย แม่ฮ่องสอน",
+  "ภาคตะวันออกเฉียงเหนือ": "นครราชสีมา บุรีรัมย์ สุรินทร์ ศรีสะเกษ อุบลราชธานี ยโสธร ชัยภูมิ อำนาจเจริญ บึงกาฬ หนองบัวลำภู ขอนแก่น อุดรธานี เลย หนองคาย มหาสารคาม ร้อยเอ็ด กาฬสินธุ์ สกลนคร นครพนม มุกดาหาร",
+  "ภาคกลาง": "กรุงเทพมหานคร สมุทรปราการ นนทบุรี ปทุมธานี พระนครศรีอยุธยา อ่างทอง ลพบุรี สิงห์บุรี ชัยนาท สระบุรี นครนายก นครสวรรค์ อุทัยธานี กำแพงเพชร สุโขทัย พิษณุโลก พิจิตร เพชรบูรณ์ สุพรรณบุรี นครปฐม สมุทรสาคร สมุทรสงคราม",
+  "ภาคตะวันออก": "ชลบุรี ระยอง จันทบุรี ตราด ฉะเชิงเทรา ปราจีนบุรี สระแก้ว",
+  "ภาคตะวันตก": "ตาก ราชบุรี กาญจนบุรี เพชรบุรี ประจวบคีรีขันธ์",
+  "ภาคใต้": "นครศรีธรรมราช กระบี่ พังงา ภูเก็ต สุราษฎร์ธานี ระนอง ชุมพร สงขลา สตูล ตรัง พัทลุง ปัตตานี ยะลา นราธิวาส",
+};
+const MAP_LEVELS = [[1, "#bcd4f2", "1 ครั้ง"], [2, "#7faae6", "2–3"], [4, "#3a76c8", "4–6"], [7, "#12315c", "7 ขึ้นไป"]];
+const mapColor = (n) => MAP_LEVELS.reduce((c, [min, col]) => (n >= min ? col : c), "#e3e8f0");
+let mapData = null;
+// ซูม 1 เท่า = เห็นทั้งประเทศพอดีจอ (กว้างไม่เกินกรอบ สูงไม่เกิน 70% ของจอ)
+const mapWidth = () => `calc(min(100%, ${(70 * mapData.MAP_W / mapData.MAP_H).toFixed(1)}vh) * ${mapF.zoom})`;
+
+function mapStats() {
+  const jobs = state.jobs.filter((j) => j.jobType !== "วันหยุด" && !["cancelled", "postponed"].includes(j.status)
+    && (mapF.type ? j.jobType === mapF.type : !typeHiddenInList(j.jobType))
+    && (!mapF.emp || (j.employeeIds || []).includes(mapF.emp))
+    && jobDates(j).some((d) => d >= mapF.from && d <= mapF.to))
+    .sort((a, b) => b.startDate.localeCompare(a.startDate));
+  const by = {}, none = [];
+  jobs.forEach((j) => (mapData.MAP_PATHS[j.province] ? (by[j.province] ||= []).push(j) : none.push(j)));
+  const regions = Object.entries(REGIONS).map(([name, list]) => {
+    const all = list.split(" "), hit = all.filter((p) => by[p]);
+    return { name, total: all.length, hit: hit.length, jobs: hit.reduce((s, p) => s + by[p].length, 0) };
+  });
+  const ranked = Object.keys(by).sort((a, b) => by[b].length - by[a].length || a.localeCompare(b, "th"));
+  return { by, none, regions, ranked, total: jobs.length - none.length };
+}
+
+const mapJobRow = (j) => `<a class="map-job" href="#/job/${esc(j.id)}"><b>${esc(tTitle(j))}</b><span class="muted small">${esc(datesLabel(j))} ${+j.startDate.slice(0, 4) + 543}${j.jobType ? " · " + esc(j.jobType) : ""}</span></a>`;
+const mapRange = () => `${fmtDate(mapF.from)} – ${fmtDate(mapF.to)}`;
+
+function drawMap() {
+  const s = mapStats();
+  $("#mapSum").innerHTML = `<b>${s.ranked.length}</b> จาก 77 จังหวัด · <b>${s.total}</b> งาน <span class="muted small">(${esc(mapRange())})</span>`;
+  $$("#mapSvg path").forEach((p) => {
+    const name = p.dataset.p, n = s.by[name]?.length || 0;
+    p.style.fill = mapColor(n);
+    p.classList.toggle("on", name === mapF.pick);
+    p.firstElementChild.textContent = `${name}: ${n} งาน`;
+  });
+  const on = $("#mapSvg path.on");
+  if (on) on.parentNode.appendChild(on); // ให้เส้นขอบจังหวัดที่เลือกอยู่บนสุด
+  const list = s.by[mapF.pick] || [];
+  $("#mapPick").hidden = !mapF.pick;
+  $("#mapPick").innerHTML = mapF.pick ? `<h2>${esc(mapF.pick)} <span class="muted small">${list.length} งาน</span></h2>${list.map(mapJobRow).join("") || `<p class="muted">ยังไม่มีงานในช่วงที่เลือก</p>`}` : "";
+  $("#mapRegions").innerHTML = s.regions.map((r) => `<tr><td>${r.name}</td><td>${r.hit}/${r.total}</td><td>${r.jobs}</td></tr>`).join("");
+  $("#mapList").innerHTML = s.ranked.map((p) => `<button type="button" class="map-chip ${p === mapF.pick ? "on" : ""}" data-p="${esc(p)}"><i style="background:${mapColor(s.by[p].length)}"></i>${esc(p)} <b>${s.by[p].length}</b></button>`).join("") || `<p class="muted">ยังไม่มีงานในช่วงที่เลือก</p>`;
+  $("#mapNone").hidden = !s.none.length;
+  $("#mapNone summary").textContent = `ยังไม่ระบุจังหวัด ${s.none.length} งาน (ไม่ขึ้นบนแผนที่)`;
+  $("#mapNoneList").innerHTML = s.none.map(mapJobRow).join("");
+}
+
+function mapImage() {
+  const s = mapStats(), { MAP_W, MAP_H, MAP_PATHS } = mapData;
+  const c = document.createElement("canvas"), W = 1240, H = 1754;
+  c.width = W; c.height = H;
+  const g = c.getContext("2d");
+  const text = (t, x, y, size, color = "#0f1b2d", bold = false) => { g.font = `${bold ? 700 : 400} ${size}px Sarabun, sans-serif`; g.fillStyle = color; g.fillText(t, x, y); };
+  g.fillStyle = "#fff"; g.fillRect(0, 0, W, H);
+  text("แผนที่งาน MTVSCHEM", 60, 90, 48, "#12315c", true);
+  text(`${mapRange()}${mapF.type ? " · " + mapF.type : ""}${mapF.emp ? " · " + empName(mapF.emp) : ""}`, 60, 140, 28, "#5b6b80");
+  text(`ไปแล้ว ${s.ranked.length} จาก 77 จังหวัด · ${s.total} งาน`, 60, 188, 32, "#0f1b2d", true);
+  const k = Math.min(700 / MAP_W, 1440 / MAP_H);
+  g.save(); g.translate(40, 230); g.scale(k, k);
+  g.strokeStyle = "#fff"; g.lineWidth = 1;
+  for (const [name, d] of Object.entries(MAP_PATHS)) { const p = new Path2D(d); g.fillStyle = mapColor(s.by[name]?.length || 0); g.fill(p); g.stroke(p); }
+  g.restore();
+  let y = 270;
+  const x = 780;
+  [[0, "#e3e8f0", "ยังไม่ได้ไป"], ...MAP_LEVELS].forEach(([, col, label]) => { g.fillStyle = col; g.fillRect(x, y - 22, 28, 28); text(label, x + 42, y, 24); y += 40; });
+  y += 30; text("สรุปรายภาค", x, y, 30, "#12315c", true); y += 42;
+  s.regions.forEach((r) => { text(r.name, x, y, 24, "#0f1b2d", true); y += 32; text(`${r.hit}/${r.total} จังหวัด · ${r.jobs} งาน`, x, y, 22, "#5b6b80"); y += 40; });
+  y += 20; text("จังหวัดที่ไปบ่อย", x, y, 30, "#12315c", true); y += 42;
+  s.ranked.slice(0, 12).forEach((p) => { text(`${p}  ${s.by[p].length}`, x, y, 24); y += 36; });
+  text("ข้อมูลแผนที่ © OpenStreetMap contributors (ODbL) · geoBoundaries", 60, H - 30, 18, "#8793a5");
+  return c;
+}
+
+async function viewMap() {
+  if (!can.admin()) return denied();
+  mapF.to ||= today();
+  mapF.from ||= `${today().slice(0, 4)}-01-01`;
+  if (!mapData) {
+    view.innerHTML = `<div class="panel empty">กำลังโหลดแผนที่…</div>`;
+    try { mapData = await import("./mapdata.js"); } catch (e) { view.innerHTML = `<div class="panel empty">โหลดแผนที่ไม่สำเร็จ <a href="#/jobs">กลับ</a></div>`; return; }
+    if (location.hash !== "#/map") return;
+  }
+  const types = [...JOB_TYPES, ...LEGACY_JOB_TYPES].filter((t) => t.name !== "วันหยุด");
+  view.innerHTML = `
+    <div class="page-head"><h1>แผนที่งาน</h1><div class="actions"><a class="btn big" href="#/jobs">ข้อมูลรวม</a><button type="button" class="btn primary big" id="mapShare">แชร์เป็นรูป</button></div></div>
+    <div class="panel map-filters">
+      <label>ตั้งแต่<input type="date" id="mapFrom" value="${esc(mapF.from)}"></label>
+      <label>ถึง<input type="date" id="mapTo" value="${esc(mapF.to)}"></label>
+      <label>ประเภทงาน<select id="mapType"><option value="">ทุกประเภท</option>${types.map((t) => opt(t.name, t.name, mapF.type)).join("")}</select></label>
+      <label>พนักงาน<select id="mapEmp"><option value="">ทุกคน</option>${state.employees.map((e) => opt(e.id, e.name, mapF.emp)).join("")}</select></label>
+    </div>
+    <p id="mapSum" class="map-sum"></p>
+    <div class="map-cols">
+      <div class="panel map-panel">
+        <div class="map-zoom"><button type="button" class="btn" data-z="-1" aria-label="ย่อ">−</button><button type="button" class="btn" data-z="1" aria-label="ขยาย">+</button></div>
+        <div class="map-scroll"><svg id="mapSvg" viewBox="0 0 ${mapData.MAP_W} ${mapData.MAP_H}" style="width:${mapWidth()}" role="img" aria-label="แผนที่ประเทศไทยแยกจังหวัด">${Object.entries(mapData.MAP_PATHS).map(([n, d]) => `<path data-p="${esc(n)}" d="${d}"><title></title></path>`).join("")}</svg></div>
+        <div class="map-legend"><span><i style="background:#e3e8f0"></i>ยังไม่ได้ไป</span>${MAP_LEVELS.map(([, c, l]) => `<span><i style="background:${c}"></i>${l}</span>`).join("")}</div>
+        <p class="muted map-credit">ข้อมูลแผนที่ © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a> (ODbL) · geoBoundaries</p>
+      </div>
+      <div>
+        <div class="panel" id="mapPick" hidden></div>
+        <div class="panel"><h2>สรุปรายภาค</h2><table class="map-table"><thead><tr><th>ภาค</th><th>จังหวัดที่ไป</th><th>งาน</th></tr></thead><tbody id="mapRegions"></tbody></table></div>
+        <div class="panel"><h2>จังหวัดที่ไปแล้ว</h2><div id="mapList" class="map-list"></div></div>
+        <details class="panel" id="mapNone"><summary></summary><div id="mapNoneList"></div></details>
+      </div>
+    </div>`;
+  const update = () => {
+    drawMap();
+    if (!state.fullJobs && mapF.from < state.jobsCutoff) ensureFullJobs().then(() => { if ($("#mapSvg")) drawMap(); }).catch(() => toast("โหลดงานเก่าไม่สำเร็จ ตัวเลขช่วงนี้อาจไม่ครบ"));
+  };
+  const pick = (name) => {
+    mapF.pick = mapF.pick === name ? "" : name;
+    drawMap();
+    if (mapF.pick) $("#mapPick").scrollIntoView({ behavior: "smooth", block: "nearest" });
+  };
+  [["#mapFrom", "from"], ["#mapTo", "to"], ["#mapType", "type"], ["#mapEmp", "emp"]].forEach(([sel, key]) => $(sel).addEventListener("change", (e) => {
+    if (!e.target.value && (key === "from" || key === "to")) return;
+    mapF[key] = e.target.value;
+    if (mapF.from > mapF.to) { // เลือกวันกลับกัน: ให้อีกฝั่งตามวันที่เพิ่งเลือก
+      mapF[key === "from" ? "to" : "from"] = e.target.value;
+      $("#mapFrom").value = mapF.from; $("#mapTo").value = mapF.to;
+    }
+    update();
+  }));
+  $("#mapSvg").addEventListener("click", (e) => { if (e.target.dataset.p) pick(e.target.dataset.p); });
+  $("#mapList").addEventListener("click", (e) => { const b = e.target.closest("[data-p]"); if (b) pick(b.dataset.p); });
+  $$(".map-zoom [data-z]").forEach((b) => b.addEventListener("click", () => {
+    mapF.zoom = Math.min(4, Math.max(1, mapF.zoom + +b.dataset.z));
+    $("#mapSvg").style.width = mapWidth();
+  }));
+  $("#mapShare").addEventListener("click", async () => {
+    await document.fonts.load("700 30px Sarabun", "ก").catch(() => {});
+    const blob = pngBlob(mapImage()), name = `แผนที่งาน_${mapF.from}_${mapF.to}.png`, file = new File([blob], name, { type: "image/png" });
+    if (navigator.canShare?.({ files: [file] })) {
+      try { await navigator.share({ files: [file], title: "แผนที่งาน" }); return; } catch (e) { if (e.name === "AbortError") return; }
+    }
+    const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  });
+  update();
+}
+
 function viewExport() {
   if (!can.edit()) return denied();
   const years = state.jobs.map((j) => +j.startDate.slice(0, 4)), thisY = new Date().getFullYear();
