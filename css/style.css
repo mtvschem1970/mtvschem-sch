@@ -682,3 +682,14 @@ html[data-theme="dark"] .ia.copy:hover, html[data-theme="dark"] .ia.edit:hover, 
 .day-plan li { border-left: 4px solid var(--line); padding: .1rem 0 .1rem .7rem; }
 .day-plan li.now { border-left-color: #eab308; }
 .day-plan p { margin: .15rem 0 0; }
+
+/* ---- ตารางแผนงาน (Schedule Plan) ---- */
+.sch-btns { display: flex; flex-wrap: wrap; gap: .5rem; }
+.sch-btns .btn { flex: 1 1 140px; justify-content: center; }
+.sch-row { display: grid; gap: .45rem; border: 1px solid var(--line); border-radius: 10px; padding: .6rem; margin-bottom: .6rem; }
+.sch-head { display: flex; align-items: center; gap: .4rem; }
+.sch-head input { flex: 1; min-width: 0; }
+.sch-when { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: .4rem; }
+.sch-view { overflow: auto; margin-top: .8rem; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+.sch-view canvas { display: block; width: 100%; min-width: 760px; height: auto; }
+.sch-view p { padding: .8rem; }

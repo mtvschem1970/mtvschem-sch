@@ -1,4 +1,5 @@
 import { api, MODE } from "./data.js";
+import { drawSchedule, loadFonts, pdfBlob, pngBlob } from "./schedule.js";
 import { DRIVE_UPLOAD_URL, NOTIFY_URL, PUSH_VAPID_KEY } from "./config.js";
 import { PROVINCES, JOB_TYPES, LEGACY_JOB_TYPES, typeHiddenInList, typeColor, typeEmoji, STATUSES, TEAMS, ROLES, COURSES, TRAINING_STATUS, DETAIL_SNIPPETS, LEVELS, XP_EXCLUDE_TYPES, DEFAULT_JOB_TYPES, DEFAULT_SNIPPETS, DEFAULT_STATUSES, CORE_STATUS_KEYS, statusText, applySettings, PHOTO_PHASES, MAX_PHOTOS, WASH_ITEMS, DEFAULT_WASH_ITEMS, CHEMICALS } from "./constants.js";
 
@@ -144,7 +145,7 @@ function scheduleRefresh() { clearTimeout(refreshTimer); refreshTimer = setTimeo
 function refreshView() {
   if (!state.user) return;
   const h = location.hash || "#/calendar", ae = document.activeElement;
-  const editing = /^#\/job\/new$|\/edit$|\/report$|^#\/employee\/new$|^#\/import$|^#\/settings$|^#\/export$/.test(h);
+  const editing = /^#\/job\/new$|\/edit$|\/report$|\/schedule$|^#\/employee\/new$|^#\/import$|^#\/settings$|^#\/export$/.test(h);
   const typing = ae && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName) && view.contains(ae);
   if (editing || typing || !$("#modal").hidden) { dirty = !editing; return; }
   dirty = false;
@@ -158,7 +159,7 @@ const AUDIT_FIELDS = {
   title: "ชื่องาน/ลูกค้า", province: "จังหวัด", jobType: "ประเภทงาน", docNo: "เลขที่เอกสาร", status: "สถานะ", statusReason: "เหตุผล",
   startDate: "วันที่ไป", endDate: "วันที่กลับ", departTime: "เวลานัดออกเดินทาง", headcount: "จำนวนคน", detail: "รายละเอียดงาน", employeeIds: "พนักงาน",
   actualDays: "จำนวนวันจริง", actualHeadcount: "จำนวนคนจริง", workStart: "เริ่มงานจริง", workEnd: "จบงานจริง", issues: "ปัญหา/หมายเหตุ", estCost: "ค่าใช้จ่ายโดยประมาณ",
-  empRanges: "ช่วงวันที่ของพนักงานแต่ละคน", transfers: "ประวัติการโอนคน", urgent: "งานด่วน/แทรก", tripMode: "รูปแบบการเดินทาง", gpsLat: "พิกัด (ละติจูด)", gpsLng: "พิกัด (ลองจิจูด)", washCounts: "อุปกรณ์ที่ล้าง", washUse: "น้ำ/เคมีที่ใช้ล้าง", photos: "รูปประกอบ", driveFolderUrl: "โฟลเดอร์รูป", leadName: "หัวหน้างานจัดทีม", dayPlan: "แผนงานรายวัน", dayReport: "บันทึกงานรายวัน", dayReportSrc: "ที่มาบันทึกรายวัน",
+  empRanges: "ช่วงวันที่ของพนักงานแต่ละคน", transfers: "ประวัติการโอนคน", urgent: "งานด่วน/แทรก", tripMode: "รูปแบบการเดินทาง", gpsLat: "พิกัด (ละติจูด)", gpsLng: "พิกัด (ลองจิจูด)", washCounts: "อุปกรณ์ที่ล้าง", washUse: "น้ำ/เคมีที่ใช้ล้าง", photos: "รูปประกอบ", driveFolderUrl: "โฟลเดอร์รูป", leadName: "หัวหน้างานจัดทีม", dayPlan: "แผนงานรายวัน", schedule: "ตารางแผนงาน", scheduleTitle: "หัวเรื่องตารางแผนงาน", dayReport: "บันทึกงานรายวัน", dayReportSrc: "ที่มาบันทึกรายวัน",
 };
 const AUDIT_SKIP = new Set(["leadUid", "updatedAt", "updatedBy", "createdAt", "createdBy", "reportedAt", "reportedBy"]);
 const AUDIT_ACTIONS = { create: "สร้างงาน", update: "แก้ไขแผนงาน", report: "บันทึก Report", delete: "ลบงาน", import: "นำเข้าข้อมูล", backup: "สำรองข้อมูล", restore: "กู้คืนข้อมูล", transfer: "โอนคนระหว่างงาน" };
@@ -167,6 +168,7 @@ function auditVal(k, v) {
   if (k === "employeeIds") return (v || []).map(empName).join(", ") || "-";
   if (k === "status") return STATUSES[v]?.label || String(v);
   if (k === "tripMode") return v === "daytrip" ? "ไปกลับทุกวัน (ไม่ค้างคืน)" : "ค้างคืน";
+  if (k === "schedule") return (v || []).map((r, i) => `${i + 1}. ${r.t}`).join(" / ") || "-";
   if (k === "dayReportSrc") return v === "plan" ? "อ้างอิงจากแผน" : "ลงบันทึกเอง";
   if (k === "dayPlan" || k === "dayReport") return (v || []).map((t, i) => `วันที่ ${i + 1}: ${t || "-"}`).join(" / ") || "-";
   if (k === "photos") return PHOTO_PHASES.map((p) => `${p.label} ${(v[p.key] || []).length}`).join(" / ");
@@ -344,6 +346,7 @@ const routes = [
   [/^#\/job\/([^/]+)$/, viewJobDetail, "jobs", "job"],
   [/^#\/job\/([^/]+)\/edit$/, viewJobForm, "jobs", "job"],
   [/^#\/job\/([^/]+)\/report$/, viewReport, "jobs", "job"],
+  [/^#\/job\/([^/]+)\/schedule$/, viewSchedule, "jobs", "job"],
   [/^#\/announcements$/, viewAnnouncements, "announcements"],
   [/^#\/employees$/, viewEmployees, "employees", "levels"],
   [/^#\/employee\/new$/, () => viewEmployeeForm(null), "employees"],
@@ -366,7 +369,7 @@ function route(opts) {
   cleanup();
   const h = location.hash || "#/calendar";
   // ช่างเปิดได้เฉพาะหน้าแผนงาน: ปฏิทิน ข้อมูลรวม และรายละเอียดงาน
-  if (!can.edit() && !(/^#\/(jobs|calendar)$/.test(h) || (/^#\/job\/[^/]+$/.test(h) && h !== "#/job/new"))) { location.hash = "#/calendar"; return; }
+  if (!can.edit() && !(/^#\/(jobs|calendar)$/.test(h) || (/^#\/job\/[^/]+(\/schedule)?$/.test(h) && h !== "#/job/new"))) { location.hash = "#/calendar"; return; }
   for (const [re, fn, nav, need] of routes) {
     const m = h.match(re);
     if (m) {
@@ -945,6 +948,7 @@ function viewJobDetail(id) {
     <div class="page-head">
       <div><h1>${esc(tTitle(j))}</h1><div class="sub">${statusBadge(j.status)}${docBadge(j)}${typeChip(j.jobType)}</div></div>
       <div class="actions">
+        ${can.edit() || j.schedule?.length ? `<a class="btn big" href="#/job/${esc(id)}/schedule">${ICON.sheet}ตารางแผนงาน</a>` : ""}
         ${can.edit() ? `<a class="btn big share-line" href="${esc(lineShareUrl(j))}" target="_blank" rel="noopener" title="เปิด LINE แล้วเลือกคนหรือกลุ่มที่จะส่ง">${ICON.share}แชร์ไป LINE</a>` : ""}
         ${can.admin() ? `<button class="btn big copy" id="copyJob" title="คัดลอกรายละเอียดงาน เพื่อวางใน LINE">${ICON.copy}คัดลอกไปวางใน LINE</button>` : ""}
         ${can.report(j) ? `<a class="btn primary" href="#/job/${esc(id)}/report">บันทึก Report</a>` : ""}
@@ -1534,6 +1538,101 @@ function viewJobForm(id) {
       toast("บันทึกแผนงานแล้ว"); location.hash = "#/job/" + newId;
     });
   });
+}
+
+/* ================================================================ ตารางแผนงาน (Schedule Plan) */
+function viewSchedule(id) {
+  const j = findJob(id);
+  if (!j) return notFound();
+  const edit = can.edit();
+  const rows = (j.schedule || []).map((r) => ({ t: r.t || "", note: r.note || "", s: r.s || 0, e: r.e || 0, k: r.k === "travel" ? "travel" : "work" }));
+  const jobDays = j.startDate ? Math.max(daysBetween(j.startDate, j.endDate || j.startDate), 1) : 1;
+  const days = Math.min(Math.max(jobDays, ...rows.map((r) => Math.floor(r.e / 2) + 1)), 31);
+  let title = j.scheduleTitle ?? (j.detail || "").split("\n")[0];
+  let dirty = false;
+  const customer = [j.title, j.province ? "จ." + j.province : ""].filter(Boolean).join("  ");
+  const dates = Array.from({ length: days }, (_, i) => (j.startDate ? fmtDate(addDays(j.startDate, i)).replace(/ \d+$/, "") : ""));
+  const slots = (sel) => Array.from({ length: days * 2 }, (_, i) => opt(i, `วันที่ ${Math.floor(i / 2) + 1} ${i % 2 ? "บ่าย" : "เช้า"}`, sel)).join("");
+
+  view.innerHTML = `
+    <a class="back" href="#/job/${esc(id)}">← กลับ</a>
+    <div class="page-head"><h1>ตารางแผนงาน</h1><div class="sub muted">${esc(customer)} · ${fmtRange(j.startDate, j.endDate)}</div></div>
+    ${edit ? `<section class="panel form sch-form">
+      <label class="full">หัวเรื่องของตาราง<input id="schTitle" value="${esc(title)}" placeholder="เช่น งานล้าง Condenser ด้วย High Jet และทำสี"></label>
+      <div class="full" id="schRows"></div>
+      <div class="full sch-btns"><button type="button" class="btn big" id="schAdd">+ เพิ่มขั้นตอน</button>${j.dayPlan?.some((t) => t) ? `<button type="button" class="btn big" id="schPull">ดึงจากแผนรายวัน</button>` : ""}<button type="button" class="btn primary big" id="schSave">บันทึกตาราง</button></div>
+    </section>` : ""}
+    <section class="panel">
+      ${edit ? `<div class="sch-btns"><button type="button" class="btn big" id="schPdf">ดาวน์โหลด PDF</button><button type="button" class="btn big share-line" id="schShare">${ICON.share}แชร์ PDF</button><button type="button" class="btn big" id="schImg">แชร์เป็นรูป</button></div>` : ""}
+      <div class="sch-view" id="schView"></div>
+    </section>`;
+
+  let canvas = null;
+  const preview = () => {
+    const box = $("#schView"); if (!box) return;
+    canvas = rows.length ? drawSchedule({ title, customer, rows, days, dates }) : null;
+    box.innerHTML = canvas ? "" : `<p class="muted">ยังไม่มีขั้นตอนในตาราง</p>`;
+    if (canvas) box.appendChild(canvas);
+  };
+  let timer = 0;
+  const later = () => { dirty = true; clearTimeout(timer); timer = setTimeout(preview, 250); };
+  function drawRows() {
+    const box = $("#schRows"); if (!box) return;
+    box.innerHTML = rows.map((r, i) => `<div class="sch-row" data-i="${i}">
+      <div class="sch-head"><b>${i + 1}</b><input data-f="t" value="${esc(r.t)}" placeholder="รายละเอียดงาน">
+        <button type="button" class="btn sm" data-up ${i ? "" : "disabled"} aria-label="เลื่อนขึ้น">↑</button><button type="button" class="btn sm" data-del aria-label="ลบขั้นตอน">✕</button></div>
+      <div class="sch-when"><label>เริ่ม<select data-f="s">${slots(r.s)}</select></label><label>ถึง<select data-f="e">${slots(r.e)}</select></label><label>ชนิด<select data-f="k">${opt("work", "ทำงาน (เขียว)", r.k)}${opt("travel", "เดินทาง (เหลือง)", r.k)}</select></label></div>
+      <input data-f="note" value="${esc(r.note)}" placeholder="หมายเหตุตัวแดง (ไม่บังคับ)">
+    </div>`).join("");
+    $$(".sch-row", box).forEach((el) => {
+      const i = +el.dataset.i, r = rows[i];
+      $$("[data-f]", el).forEach((inp) => inp.addEventListener("input", () => {
+        const f = inp.dataset.f;
+        r[f] = f === "s" || f === "e" ? Number(inp.value) : inp.value;
+        if (f === "s" && r.e < r.s) { r.e = r.s; $('[data-f="e"]', el).value = r.e; }
+        if (f === "e" && r.e < r.s) { r.s = r.e; $('[data-f="s"]', el).value = r.s; }
+        later();
+      }));
+      $("[data-del]", el).onclick = () => { rows.splice(i, 1); drawRows(); later(); };
+      $("[data-up]", el).onclick = () => { rows.splice(i - 1, 0, ...rows.splice(i, 1)); drawRows(); later(); };
+    });
+  }
+  $("#schTitle")?.addEventListener("input", (e) => { title = e.target.value; later(); });
+  $("#schAdd")?.addEventListener("click", () => {
+    const s = rows.length ? Math.min(rows[rows.length - 1].e + 1, days * 2 - 1) : 0;
+    rows.push({ t: "", note: "", s, e: s, k: "work" }); drawRows(); later();
+    $$('#schRows [data-f="t"]').pop().focus();
+  });
+  $("#schPull")?.addEventListener("click", async () => {
+    if (rows.length && !(await confirmBox("ขั้นตอนที่กรอกไว้จะถูกแทนที่ด้วยแผนรายวัน", "แทนที่"))) return;
+    rows.splice(0, rows.length, ...(j.dayPlan || []).slice(0, days).flatMap((t, d) => String(t || "").split("\n").map((x) => x.trim()).filter(Boolean)
+      .map((x) => ({ t: x, note: "", s: d * 2, e: d * 2 + 1, k: x.startsWith("เดินทาง") ? "travel" : "work" }))));
+    drawRows(); later();
+  });
+  $("#schSave")?.addEventListener("click", (e) => busy(e.currentTarget, async () => {
+    const list = rows.map((r) => ({ t: r.t.trim(), note: r.note.trim(), s: r.s, e: r.e, k: r.k })).filter((r) => r.t);
+    await saveJob(id, { schedule: list, scheduleTitle: title.trim(), updatedAt: new Date().toISOString(), updatedBy: state.user.name });
+    dirty = false; toast("บันทึกตารางแผนงานแล้ว");
+  }));
+
+  // ไฟล์ออกจากสิ่งที่เห็นบนจอ (รวมที่ยังไม่ได้บันทึก)
+  const fileName = (ext) => `แผนงาน_${String(j.title).replace(/[\\/:*?"<>|]+/g, " ").trim().slice(0, 60)}_${j.startDate || ""}.${ext}`;
+  const ready = () => { clearTimeout(timer); preview(); if (!canvas) toast("ยังไม่มีขั้นตอนในตาราง", "error"); else if (dirty) toast("อย่าลืมกดบันทึกตาราง"); return !!canvas; };
+  const save = (blob, name) => { const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); };
+  const share = async (blob, name) => {
+    const file = new File([blob], name, { type: blob.type });
+    if (navigator.canShare?.({ files: [file] })) {
+      try { await navigator.share({ files: [file], title: customer }); return; }
+      catch (err) { if (err.name === "AbortError") return; console.warn(err); }
+    }
+    save(blob, name); toast("เครื่องนี้แชร์ไฟล์ตรงไม่ได้ ดาวน์โหลดไว้ให้แล้ว นำไปแนบใน LINE ได้เลย");
+  };
+  $("#schPdf")?.addEventListener("click", () => { if (ready()) save(pdfBlob(canvas), fileName("pdf")); });
+  $("#schShare")?.addEventListener("click", () => { if (ready()) share(pdfBlob(canvas), fileName("pdf")); });
+  $("#schImg")?.addEventListener("click", () => { if (ready()) share(pngBlob(canvas), fileName("png")); });
+
+  drawRows();
+  loadFonts().then(preview);
 }
 
 /* ================================================================ บันทึก Report */
