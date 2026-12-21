@@ -8,8 +8,8 @@
 //  3) Deploy -> New deployment -> Web app -> Execute as: Me | Who has access: Anyone
 //  4) คัดลอกลิงก์ /exec ไปใส่ NOTIFY_URL ใน js/config.js
 //
-// ทำได้ 2 อย่าง: แจ้งเตือนหัวหน้างาน และตั้งรหัสผ่านใหม่ให้ผู้ใช้ (action = resetPassword)
-// ใครเรียกได้: เฉพาะผู้ที่ล็อกอินระบบและเป็นแอดมิน · ข้อความสร้างจากข้อมูลงานในฐานข้อมูลเท่านั้น (ส่งข้อความเองไม่ได้)
+// ทำได้ 3 อย่าง: แจ้งหัวหน้างานที่ถูกมอบให้จัดทีม · แจ้งงานใหม่ (action = newJob) · ตั้งรหัสผ่านใหม่ให้ผู้ใช้ (action = resetPassword)
+// ใครเรียกได้: แอดมินที่ล็อกอินอยู่ (newJob เรียกได้ทั้งแอดมินและหัวหน้างาน) · ข้อความสร้างจากข้อมูลงานในฐานข้อมูลเท่านั้น (ส่งข้อความเองไม่ได้)
 
 var FIREBASE_API_KEY = 'AIzaSyDkr5201JrD0lTnAMUiYXZ-_aqnN13P3ao';
 var FIREBASE_PROJECT = 'mtvschem-sch';
@@ -18,6 +18,7 @@ function doPost(e) {
   try {
     var req = JSON.parse(e.postData.contents);
     if (req.action === 'resetPassword') return out_(resetPassword_(req));
+    if (req.action === 'newJob') return out_(newJob_(req));
     if (!/^[A-Za-z0-9_-]+$/.test(String(req.jobId || ''))) return out_({ ok: false, error: 'bad job' });
     var uid = uidFromToken_(req.idToken);
     if (!uid) return out_({ ok: false, error: 'unauthorized' });
@@ -35,19 +36,73 @@ function doPost(e) {
     var data = {
       title: 'มีงานรอคุณจัดทีม',
       body: date + ' · ' + String(job.title || '').slice(0, 80) + '\nแตะเพื่อเลือกรายชื่อพนักงาน',
-      jobId: String(req.jobId)
+      jobId: String(req.jobId), kind: 'team'
     };
-    var sent = 0;
-    tokens.slice(-5).forEach(function (t) {
-      var r = fcmSend_({ message: { token: t, data: data, webpush: { headers: { Urgency: 'high', TTL: '86400' } } } });
-      if (r.getResponseCode() === 200) sent++;
-      else console.warn(r.getResponseCode() + ' ' + r.getContentText());
-    });
+    var sent = pushAll_(tokens, data);
     return out_(sent ? { ok: true, sent: sent } : { ok: false, error: 'send failed' });
   } catch (err) {
     console.error(err);
     return out_({ ok: false, error: String(err) });
   }
+}
+
+// ส่งให้ทุกเครื่องของผู้ใช้หนึ่งคน (5 เครื่องล่าสุด) คืนจำนวนที่ส่งได้
+function pushAll_(tokens, data) {
+  var sent = 0;
+  tokens.slice(-5).forEach(function (t) {
+    var r = fcmSend_({ message: { token: t, data: data, webpush: { headers: { Urgency: 'high', TTL: '86400' } } } });
+    if (r.getResponseCode() === 200) sent++;
+    else console.warn(r.getResponseCode() + ' ' + r.getContentText().slice(0, 300));
+  });
+  return sent;
+}
+
+// มีงานใหม่: แจ้งแอดมินและหัวหน้างานทุกคนที่เปิดรับแจ้งเตือน ยกเว้นคนที่เพิ่ม · คนที่ถูกมอบให้จัดทีมได้ข้อความ "รอคุณจัดทีม" แทน
+// กันส่งซ้ำ/ส่งรัว: งานละครั้งเดียว และต้องเป็นงานที่เพิ่งสร้างไม่เกิน 2 วันและยังไม่จบ
+function newJob_(req) {
+  var id = String(req.jobId || '');
+  if (!/^[A-Za-z0-9_-]+$/.test(id)) return { ok: false, error: 'bad job' };
+  var uid = uidFromToken_(req.idToken);
+  if (!uid) return { ok: false, error: 'unauthorized' };
+  var me = getDoc_('users/' + uid, req.idToken);
+  if (!me || ['admin', 'planner'].indexOf(me.role) < 0 || me.active === false) return { ok: false, error: 'unauthorized' };
+  var job = getDoc_('jobs/' + id, req.idToken);
+  if (!job) return { ok: false, error: 'no job' };
+  var today = Utilities.formatDate(new Date(), 'Asia/Bangkok', 'yyyy-MM-dd');
+  if (!(new Date() - new Date(job.createdAt) < 2 * 864e5) || String(job.endDate || job.startDate) < today) return { ok: false, error: 'too old' };
+  var cache = CacheService.getScriptCache();
+  if (cache.get('new_' + id)) return { ok: true, sent: 0, lead: 'sent' };
+  cache.put('new_' + id, '1', 21600);
+
+  var date = thDate_(job.startDate) + (job.endDate && job.endDate !== job.startDate ? ' - ' + thDate_(job.endDate) : '');
+  var line = date + ' · ' + String(job.title || '').slice(0, 80);
+  var leadUid = job.leadUid && !(job.employeeIds || []).length ? job.leadUid : '';
+  var sent = 0, lead = leadUid ? 'no device' : '';
+  var users;
+  try { users = listUsers_(); } catch (err) { cache.remove('new_' + id); throw err; }
+  users.forEach(function (u) {
+    if (u.id === uid || u.active === false || ['admin', 'planner'].indexOf(u.role) < 0 || !(u.fcmTokens || []).length) return;
+    var isLead = u.id === leadUid;
+    var n = pushAll_(u.fcmTokens, isLead
+      ? { title: 'มีงานรอคุณจัดทีม', body: line + '\nแตะเพื่อเลือกรายชื่อพนักงาน', jobId: id, kind: 'team' }
+      : { title: 'มีงานใหม่', body: line + (job.province ? ' · ' + job.province : '') + '\nเพิ่มโดย ' + String(me.name || '-').slice(0, 60), jobId: id, kind: 'new' });
+    sent += n;
+    if (isLead) lead = n ? 'sent' : 'send failed';
+  });
+  return { ok: true, sent: sent, lead: lead };
+}
+
+// รายชื่อผู้ใช้ทั้งหมด อ่านด้วยสิทธิ์เจ้าของโปรเจกต์ (หัวหน้างานอ่านรายชื่อเองไม่ได้ตาม Rules) — ไม่ส่งรายชื่อกลับไปให้ผู้เรียก
+function listUsers_() {
+  var r = UrlFetchApp.fetch('https://firestore.googleapis.com/v1/projects/' + FIREBASE_PROJECT + '/databases/(default)/documents/users?pageSize=300', {
+    headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken(), 'x-goog-user-project': FIREBASE_PROJECT }, muteHttpExceptions: true
+  });
+  if (r.getResponseCode() !== 200) throw new Error('users ' + r.getResponseCode() + ' ' + r.getContentText().slice(0, 200));
+  return (JSON.parse(r.getContentText()).documents || []).map(function (d) {
+    var o = { id: d.name.split('/').pop() }, f = d.fields || {};
+    Object.keys(f).forEach(function (k) { o[k] = val_(f[k]); });
+    return o;
+  });
 }
 
 // แอดมินตั้งรหัสผ่านใหม่ให้ผู้ใช้ที่ลืมรหัส (บัญชีใช้ชื่อผู้ใช้ ไม่มีอีเมลจริง จึงส่งลิงก์รีเซ็ตไม่ได้)
@@ -118,4 +173,6 @@ function testSend() {
   console.log('สิทธิ์ที่ได้รับ: ' + ScriptApp.getAuthorizationInfo(ScriptApp.AuthMode.FULL).getAuthorizedScopes().join(' '));
   var r = fcmSend_({ validate_only: true, message: { token: 'test', data: { title: 'test' } } });
   console.log(r.getResponseCode() + ' ' + r.getContentText());
+  var us = listUsers_();
+  console.log('อ่านรายชื่อผู้ใช้ได้ ' + us.length + ' บัญชี · เปิดรับแจ้งเตือนแล้ว ' + us.filter(function (u) { return (u.fcmTokens || []).length; }).length + ' บัญชี');
 }

@@ -7,6 +7,7 @@ index.html          หน้าเว็บ (ล็อกอิน + แอป)
 css/style.css       หน้าตา
 js/config.js        ← ใส่ค่า Firebase ตรงนี้
 js/constants.js     จังหวัด, ประเภทงาน+สี, ทีม, หลักสูตรอบรม
+js/badge.js         ตัวเลขบนไอคอนแอป (คู่กับ sw.js)
 js/dates.js         คำนวณวันที่/จำนวนวัน (มีชุดทดสอบ)
 js/data.js          ชั้นข้อมูล (โหมดทดลอง / Firebase)
 js/app.js           หน้าจอทั้งหมด

@@ -4,7 +4,7 @@
 //
 // คอลเลกชันใน Firestore: users, employees, employeePrivate, jobs, jobCosts, announcements, settings, auditLogs
 
-import { firebaseConfig } from "./config.js?v=2";
+import { firebaseConfig } from "./config.js?v=3";
 
 const configured = !!(firebaseConfig && firebaseConfig.apiKey && !firebaseConfig.apiKey.startsWith("YOUR_"));
 export const MODE = configured ? "firebase" : "demo";
@@ -46,6 +46,7 @@ async function createFirebaseApi(cfg) {
 
   // แจ้งเตือนบนมือถือ: ลงทะเบียนเครื่องนี้ แล้วเก็บ token ไว้ที่บัญชีตัวเอง (users/{uid}.fcmTokens)
   const TOKEN_KEY = "mtvschem_fcm_token";
+  // เรียกซ้ำได้: เขียนฐานข้อมูลเฉพาะเมื่อรหัสเครื่องเปลี่ยน
   async function enablePush(vapidKey) {
     const msg = await import(`${base}/firebase-messaging.js`);
     if (!(await msg.isSupported())) throw new Error("unsupported");
@@ -53,6 +54,7 @@ async function createFirebaseApi(cfg) {
     await navigator.serviceWorker.ready;
     const token = await msg.getToken(msg.getMessaging(app), { vapidKey, serviceWorkerRegistration: reg });
     if (!token) throw new Error("no-token");
+    if (token === localStorage.getItem(TOKEN_KEY)) return;
     await updateDoc(doc(db, "users", auth.currentUser.uid), { fcmTokens: fsMod.arrayUnion(token) });
     localStorage.setItem(TOKEN_KEY, token);
   }
@@ -66,6 +68,7 @@ async function createFirebaseApi(cfg) {
 
   return {
     enablePush,
+    hasPushToken: () => !!localStorage.getItem(TOKEN_KEY),
     lastQueued: () => lastQueued,           // การบันทึกครั้งล่าสุดยังรอส่งอยู่หรือไม่
     onSync(cb) {                            // cb(จำนวนรายการที่รอส่ง)
       syncCbs.push(cb);
@@ -203,7 +206,7 @@ function createDemoApi() {
 
   return {
     demoUsers: USERS.map(({ email, role }) => ({ email, role })),
-    lastQueued: () => false, onSync() {}, hasPending: async () => false,
+    hasPushToken: () => false, lastQueued: () => false, onSync() {}, hasPending: async () => false,
     onAuthChange(cb) { listeners.push(cb); setTimeout(() => cb(current())); },
     async login(email, pw) {
       const key = email.trim().toLowerCase();

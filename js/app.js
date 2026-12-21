@@ -1,8 +1,9 @@
-import { api, MODE } from "./data.js?v=2";
-import { drawSchedule, loadFonts, pdfBlob, pngBlob } from "./schedule.js?v=2";
-import { DRIVE_UPLOAD_URL, NOTIFY_URL, PUSH_VAPID_KEY } from "./config.js?v=2";
-import { pad, isoOf, today, parseIso, addDays, rangeDates, jobDates, dateBlocks, tripInfo, clashKind, empSpan, countInRange, empDaysInMonth, same, changedKeys } from "./dates.js?v=2";
-import { PROVINCES, JOB_TYPES, LEGACY_JOB_TYPES, typeHiddenInList, typeColor, typeEmoji, STATUSES, TEAMS, ROLES, COURSES, TRAINING_STATUS, DETAIL_SNIPPETS, LEVELS, XP_EXCLUDE_TYPES, DEFAULT_JOB_TYPES, DEFAULT_SNIPPETS, DEFAULT_STATUSES, CORE_STATUS_KEYS, statusText, applySettings, PHOTO_PHASES, MAX_PHOTOS, WASH_ITEMS, DEFAULT_WASH_ITEMS, CHEMICALS } from "./constants.js?v=2";
+import { api, MODE } from "./data.js?v=3";
+import { drawSchedule, loadFonts, pdfBlob, pngBlob } from "./schedule.js?v=3";
+import { DRIVE_UPLOAD_URL, NOTIFY_URL, PUSH_VAPID_KEY } from "./config.js?v=3";
+import { lockBadge, readBadge, writeBadge } from "./badge.js?v=3";
+import { pad, isoOf, today, parseIso, addDays, rangeDates, jobDates, dateBlocks, tripInfo, clashKind, empSpan, countInRange, empDaysInMonth, same, changedKeys } from "./dates.js?v=3";
+import { PROVINCES, JOB_TYPES, LEGACY_JOB_TYPES, typeHiddenInList, typeColor, typeEmoji, STATUSES, TEAMS, ROLES, COURSES, TRAINING_STATUS, DETAIL_SNIPPETS, LEVELS, XP_EXCLUDE_TYPES, DEFAULT_JOB_TYPES, DEFAULT_SNIPPETS, DEFAULT_STATUSES, CORE_STATUS_KEYS, statusText, applySettings, PHOTO_PHASES, MAX_PHOTOS, WASH_ITEMS, DEFAULT_WASH_ITEMS, CHEMICALS } from "./constants.js?v=3";
 
 /* ================================================================ helpers */
 const $ = (s, el = document) => el.querySelector(s);
@@ -259,7 +260,7 @@ async function loadAll() {
     }, (err) => { if (first) { first = false; reject(err); } else console.warn(err); }, col === "jobs" ? { where: ["startDate", ">=", state.jobsCutoff] } : undefined));
   }))]);
 }
-function scheduleRefresh() { clearTimeout(refreshTimer); refreshTimer = setTimeout(refreshView, 250); }
+function scheduleRefresh() { syncBadge(); clearTimeout(refreshTimer); refreshTimer = setTimeout(refreshView, 250); }
 // วาดหน้าปัจจุบันใหม่เมื่อข้อมูลเปลี่ยน — แต่ไม่วาดทับตอนกำลังกรอกฟอร์ม/พิมพ์/เปิดหน้าต่างย่อย เพื่อไม่ให้ข้อมูลที่พิมพ์หาย
 function refreshView() {
   if (!state.user) return;
@@ -429,6 +430,7 @@ $("#themeBtn").addEventListener("click", async () => {
 $("#forgotBtn").addEventListener("click", () => showLoginError("ลืมรหัสผ่าน กรุณาติดต่อผู้ดูแลระบบเพื่อตั้งรหัสผ่านใหม่"));
 async function logout() {
   if (await api.hasPending() && !(await confirmBox("มีรายการที่ยังส่งไม่ถึงระบบเพราะไม่มีสัญญาณ ถ้าออกตอนนี้รายการเหล่านั้นจะหาย", "ออกจากระบบ"))) return;
+  freshIds = []; await writeBadge({ team: [], fresh: [] });
   api.logout();
 }
 $("#logoutBtn").addEventListener("click", logout);
@@ -444,7 +446,7 @@ window.addEventListener("online", drawNet); window.addEventListener("offline", d
 let syncOn = false;
 function watchSync() {
   if (syncOn) return; syncOn = true;
-  api.onSync((n) => { waitingWrites = n; clearTimeout(netTimer); netTimer = setTimeout(drawNet, n ? 3000 : 0); });
+  api.onSync((n) => { waitingWrites = n; if (!n) sendNotifyQueue(); clearTimeout(netTimer); netTimer = setTimeout(drawNet, n ? 3000 : 0); });
 }
 // มือถือ: เมนูรอง + บัญชี รวมอยู่ในปุ่ม "เพิ่มเติม"
 $("#navMore")?.addEventListener("click", () => {
@@ -500,6 +502,7 @@ api.onAuthChange(async (user, err, retry) => {
     return;
   }
   route();
+  syncBadge(); keepPush(); setTimeout(() => { if (!waitingWrites) sendNotifyQueue(); }, 6000);
 });
 
 /* ================================================================ router */
@@ -616,15 +619,72 @@ async function notifyLead(jobId) {
     else toast(r.error === "no device" ? "หัวหน้างานคนนี้ยังไม่ได้เปิดรับแจ้งเตือน กรุณาแจ้งเอง" : "ส่งแจ้งเตือนไม่สำเร็จ กรุณาแจ้งหัวหน้างานเอง", "error");
   } catch (e) { console.warn(e); toast("ส่งแจ้งเตือนไม่สำเร็จ กรุณาแจ้งหัวหน้างานเอง", "error"); }
 }
-// กล่องด้านบนหน้าแผนงาน/ข้อมูลรวม: งานรอจัดทีม และปุ่มเปิดรับแจ้งเตือน (หัวหน้างาน)
+/* ---------- แจ้งแอดมิน/หัวหน้างานคนอื่นเมื่อมีงานใหม่ (คนที่ถูกมอบให้จัดทีมได้ข้อความ "รอคุณจัดทีม" ในครั้งเดียวกัน)
+   เข้าคิวในเครื่องก่อน: ถ้าเพิ่มงานตอนไม่มีเน็ต จะส่งเมื่อข้อมูลงานขึ้นเซิร์ฟเวอร์แล้ว */
+const notifyKey = () => "mtvschem_notify_" + state.user.uid;
+const notifyQueue = () => { try { return JSON.parse(localStorage.getItem(notifyKey())) || []; } catch { return []; } };
+const setNotifyQueue = (q) => { try { if (q.length) localStorage.setItem(notifyKey(), JSON.stringify(q)); else localStorage.removeItem(notifyKey()); } catch { /* ignore */ } };
+function notifyNewJob(jobId, d) {
+  if (!NOTIFY_URL || MODE !== "firebase") return;
+  const lead = !!d.leadUid && !(d.employeeIds || []).length;
+  if ((d.endDate || d.startDate) < today()) return;   // งานย้อนหลังไม่ต้องแจ้ง
+  setNotifyQueue([...notifyQueue(), { jobId, lead, at: Date.now() }].slice(-20));
+  if (!api.lastQueued()) sendNotifyQueue();
+}
+let sendingNotify = false;
+async function sendNotifyQueue() {
+  if (sendingNotify || !state.user || !can.edit() || navigator.onLine === false) return;
+  sendingNotify = true;
+  try {
+    for (const it of notifyQueue()) {
+      if (Date.now() - it.at < 2 * 864e5) {
+        const idToken = await api.getIdToken();
+        const res = await fetch(NOTIFY_URL, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ action: "newJob", idToken, jobId: it.jobId }), redirect: "follow" });
+        const r = await res.json();
+        if (it.lead) toast(r.lead === "sent" || (r.ok && r.lead === undefined) ? "แจ้งเตือนหัวหน้างานแล้ว" : r.lead === "no device" || r.error === "no device" ? "หัวหน้างานคนนี้ยังไม่ได้เปิดรับแจ้งเตือน กรุณาแจ้งเอง" : "ส่งแจ้งเตือนไม่สำเร็จ กรุณาแจ้งหัวหน้างานเอง", r.lead === "sent" || (r.ok && r.lead === undefined) ? "" : "error");
+      }
+      setNotifyQueue(notifyQueue().filter((x) => x.jobId !== it.jobId));
+    }
+  } catch (e) { console.warn("notify", e); }   // เก็บไว้ในคิว ส่งใหม่เมื่อมีสัญญาณหรือเปิดเว็บครั้งหน้า
+  finally { sendingNotify = false; }
+}
+window.addEventListener("online", () => setTimeout(() => { if (!waitingWrites) sendNotifyQueue(); }, 4000));
+
+/* ---------- ตัวเลขบนไอคอนแอป */
+let freshIds = [];   // งานใหม่ที่เข้ามาตอนไม่ได้เปิดเว็บ แสดงให้ดูรอบนี้แล้วล้าง
+async function syncBadge() {
+  if (!state.user || !can.edit()) return;
+  const uid = state.user.uid, team = state.jobs.filter((j) => j.leadUid === uid && waitingTeam(j)).map((j) => j.id);
+  await lockBadge(async () => {
+    const s = await readBadge();
+    if (state.user?.uid !== uid) return;
+    if (document.visibilityState === "visible" && s.fresh.length) { freshIds = [...new Set([...freshIds, ...s.fresh])]; s.fresh = []; drawTeamBox(); }
+    await writeBadge({ team, fresh: s.fresh });
+  });
+}
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") syncBadge(); });
+// อนุญาตแจ้งเตือนไว้แล้ว: ตรวจวันละครั้งว่ารหัสเครื่องยังใช้ได้ (ออก-เข้าระบบใหม่ หรือรหัสหมดอายุ)
+function keepPush() {
+  if (!can.edit() || !pushReady() || !("Notification" in window) || Notification.permission !== "granted") return;
+  const k = "mtvschem_push_day_" + state.user.uid;
+  try { if (api.hasPushToken() && localStorage.getItem(k) === today()) return; } catch { return; }
+  setTimeout(() => { if (state.user) api.enablePush(PUSH_VAPID_KEY).then(() => localStorage.setItem(k, today())).catch((e) => console.warn("push", e)); }, 5000);
+}
+const PUSH_LATER = "mtvschem_push_later";
+const pushLater = () => { try { return Date.now() - Number(localStorage.getItem(PUSH_LATER) || 0) < 14 * 864e5; } catch { return false; } };
+// กล่องด้านบนหน้าแผนงาน/ข้อมูลรวม: งานใหม่ งานรอจัดทีม และปุ่มเปิดรับแจ้งเตือน (หัวหน้างาน)
 function drawTeamBox() {
   const el = $("#teamBox"); if (!el) return;
   if (!can.edit()) { el.innerHTML = ""; return; }
   const mine = state.jobs.filter((j) => waitingTeam(j) && (can.admin() || j.leadUid === state.user.uid)).sort((a, b) => a.startDate.localeCompare(b.startDate));
   const perm = "Notification" in window ? Notification.permission : "none";
-  const ask = role() === "planner" && pushReady() && perm !== "granted";
-  el.innerHTML = (ask ? `<div class="push-ask"><span>${perm === "none" ? "iPhone: กดแชร์ → เพิ่มไปยังหน้าจอโฮม แล้วเปิดจากไอคอนเพื่อรับแจ้งเตือน" : perm === "denied" ? "เครื่องนี้ปิดการแจ้งเตือนไว้ เปิดได้ในการตั้งค่าของเบราว์เซอร์" : "รับแจ้งเตือนเมื่อมีงานรอคุณจัดทีม"}</span>${perm === "default" ? `<button type="button" class="btn primary big" id="pushOn">เปิดรับแจ้งเตือน</button>` : ""}</div>` : "")
+  const ask = pushReady() && perm !== "granted" && !pushLater();
+  const fresh = freshIds.map(findJob).filter((j) => j && !mine.includes(j));
+  el.innerHTML = (ask ? `<div class="push-ask"><span>${perm === "none" ? "iPhone: กดแชร์ → เพิ่มไปยังหน้าจอโฮม แล้วเปิดจากไอคอนเพื่อรับแจ้งเตือน" : perm === "denied" ? "เครื่องนี้ปิดการแจ้งเตือนไว้ เปิดได้ในการตั้งค่าของเบราว์เซอร์" : can.admin() ? "รับแจ้งเตือนเมื่อมีคนเพิ่มงานใหม่" : "รับแจ้งเตือนเมื่อมีงานใหม่ หรือมีงานรอคุณจัดทีม"}</span><span class="actions">${perm === "default" ? `<button type="button" class="btn primary big" id="pushOn">เปิดรับแจ้งเตือน</button>` : ""}<button type="button" class="btn big" id="pushLater">ไว้ทีหลัง</button></span></div>` : "")
+    + (fresh.length ? `<div class="team-wait"><b>งานใหม่ (${fresh.length})</b>${fresh.slice(0, 8).map((j) => `<a href="#/job/${esc(j.id)}"><span>${esc(fmtRange(j.startDate, j.endDate))}</span> ${esc(j.title)}${j.createdBy ? ` <small>· เพิ่มโดย ${esc(j.createdBy)}</small>` : ""}</a>`).join("")}<button type="button" class="btn sm" id="freshOk">รับทราบ</button></div>` : "")
     + (mine.length ? `<div class="team-wait"><b>${can.admin() ? "งานรอหัวหน้างานจัดทีม" : "งานรอคุณจัดทีม"} (${mine.length})</b>${mine.slice(0, 8).map((j) => `<a href="#/job/${esc(j.id)}/edit"><span>${esc(fmtRange(j.startDate, j.endDate))}</span> ${esc(j.title)}${can.admin() ? ` <small>· ${esc(j.leadName || "")}</small>` : ""}</a>`).join("")}</div>` : "");
+  $("#freshOk")?.addEventListener("click", () => { freshIds = []; drawTeamBox(); });
+  $("#pushLater")?.addEventListener("click", () => { try { localStorage.setItem(PUSH_LATER, Date.now()); } catch { /* ignore */ } drawTeamBox(); });
   $("#pushOn")?.addEventListener("click", async (e) => {
     const btn = e.currentTarget;
     if ((await Notification.requestPermission()) !== "granted") return drawTeamBox();
@@ -1028,7 +1088,7 @@ async function viewMap() {
   mapF.from ||= `${today().slice(0, 4)}-01-01`;
   if (!mapData) {
     view.innerHTML = `<div class="panel empty">กำลังโหลดแผนที่…</div>`;
-    try { mapData = await import("./mapdata.js?v=2"); } catch (e) { view.innerHTML = `<div class="panel empty">โหลดแผนที่ไม่สำเร็จ <a href="#/jobs">กลับ</a></div>`; return; }
+    try { mapData = await import("./mapdata.js?v=3"); } catch (e) { view.innerHTML = `<div class="panel empty">โหลดแผนที่ไม่สำเร็จ <a href="#/jobs">กลับ</a></div>`; return; }
     if (location.hash !== "#/map") return;
   }
   const types = [...JOB_TYPES, ...LEGACY_JOB_TYPES].filter((t) => t.name !== "วันหยุด");
@@ -1936,7 +1996,8 @@ function viewJobForm(id) {
     if (!id) Object.assign(data, { createdAt: now, createdBy: state.user.name });
     await busy($("button[type=submit]", f), async () => {
       const newId = await saveJob(id, data);
-      if (can.admin() && d.leadUid && d.leadUid !== oldLead && !d.employeeIds.length) notifyLead(newId);
+      if (!id) notifyNewJob(newId, d);
+      else if (can.admin() && d.leadUid && d.leadUid !== oldLead && !d.employeeIds.length) notifyLead(newId);
       saver.clear();
       savedToast("บันทึกแผนงานแล้ว"); location.hash = "#/job/" + newId;
     });
@@ -2551,6 +2612,7 @@ function openTransfer(j, st) {
           headcount: eids.length, detail: `ดึงคนจากงาน: ${j.title}`, statusReason: "", employeeIds: eids, urgent: true,
           transfers: [{ dir: "in", date, jobId: j.id, title: j.title, empIds: eids, at, by }], ...stamp, createdAt: at, createdBy: by,
         });
+        notifyNewJob(destId, { startDate: date, endDate: end, employeeIds: eids });
       } else {
         destId = dest.id; destTitle = dest.title;
         const ids2 = [...(dest.employeeIds || [])], r2 = { ...(dest.empRanges || {}) };
