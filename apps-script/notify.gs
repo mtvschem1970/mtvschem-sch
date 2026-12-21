@@ -90,6 +90,8 @@ function fcmSend_(payload) {
 
 // กด Run เพื่อตรวจสิทธิ์: ไม่ส่งอะไรจริง · ผลที่ถูกต้องคือ 400 INVALID_ARGUMENT (เพราะ token ปลอม) · 401/403 = สิทธิ์ยังไม่ได้
 function testSend() {
+  ScriptApp.requireAllScopes(ScriptApp.AuthMode.FULL); // ถ้ายังให้สิทธิ์ไม่ครบ จะเด้งขอสิทธิ์ใหม่
+  console.log('สิทธิ์ที่ได้รับ: ' + ScriptApp.getAuthorizationInfo(ScriptApp.AuthMode.FULL).getAuthorizedScopes().join(' '));
   var r = fcmSend_({ validate_only: true, message: { token: 'test', data: { title: 'test' } } });
   console.log(r.getResponseCode() + ' ' + r.getContentText());
 }
