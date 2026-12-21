@@ -558,7 +558,7 @@ function filteredJobs() {
         if (!(j.startDate < me && (j.endDate || j.startDate) >= ms)) return false;
       }
       if (q) {
-        const hay = [j.title, j.detail, ...(j.dayPlan || []), j.docNo, j.province, ...(j.employeeIds || []).map(empName)].join(" ").toLowerCase();
+        const hay = [j.title, j.detail, ...jobPlan(j), j.docNo, j.province, ...(j.employeeIds || []).map(empName)].join(" ").toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -1059,8 +1059,17 @@ async function copyJobText(j) {
   if (ok) toast("คัดลอกแล้ว เปิด LINE แล้วกดวางได้เลย");
   else { const c = openModal(`<h2>คัดลอกข้อความ</h2><textarea rows="10" readonly style="width:100%">${esc(text)}</textarea><div class="form-actions" style="margin-top:.8rem"><button type="button" class="btn primary" data-x>ปิด</button></div>`); $("textarea", c).select(); $("[data-x]", c).onclick = closeModal; }
 }
+// ถ้างานมีตารางแผนงานแล้ว ตารางคือข้อมูลหลัก แผนรายวันสร้างจากตารางเสมอ (กรอกที่เดียว ไม่ซ้ำซ้อน)
+function planFromSchedule(rows, dates) {
+  const out = dates.slice(0, 31).map((_, d) => rows.filter((r) => r.t && r.s <= d * 2 + 1 && r.e >= d * 2).map((r) => {
+    const am = r.s <= d * 2, pm = r.e >= d * 2 + 1;
+    return (am && pm ? "" : am ? "เช้า: " : "บ่าย: ") + r.t + (r.note ? ` (${r.note})` : "");
+  }).join("\n"));
+  return out.some((t) => t) ? out : [];
+}
+const jobPlan = (j) => (j.schedule?.length ? planFromSchedule(j.schedule, jobDates(j)) : j.dayPlan || []);
 // แผนงานรายวัน: dayPlan[i] = งานของวันที่ i+1 นับจากวันไป (เลื่อนวันแล้วแผนตามไปด้วย)
-function planDays(j, plan = j.dayPlan || []) {
+function planDays(j, plan = jobPlan(j)) {
   if (!j.startDate || !plan.some((t) => t)) return [];
   return jobDates(j).slice(0, 31).map((date, i) => ({ date, text: plan[i] || "" }));
 }
@@ -1278,7 +1287,8 @@ function viewJobForm(id) {
     $("#wkOnly", box)?.addEventListener("click", () => { offDays = new Set(all.filter((d) => ![0, 6].includes(parseIso(d).getDay()))); refresh(); });
     $("#allDays", box)?.addEventListener("click", () => { offDays = new Set(); refresh(); });
   }
-  let plan = [...(src.dayPlan || [])], planKey = "";
+  const fromSch = !!(id && src.schedule?.length);
+  let plan = [...jobPlan(src)], planKey = "";
   function planForSave() {
     const n = f.startDate.value ? Math.min(formDates().length, 31) : plan.length;
     const out = Array.from({ length: n }, (_, i) => (plan[i] || "").trim());
@@ -1289,6 +1299,13 @@ function viewJobForm(id) {
     const box = $("#dayPlan"), list = formDates().slice(0, 31), n = list.length;
     if (list.join() === planKey) return;
     planKey = list.join();
+    if (fromSch) {
+      const texts = planFromSchedule(src.schedule, list);
+      box.hidden = !n;
+      box.innerHTML = `<div class="jf-label">แผนงานรายวัน <span class="muted small">(มาจากตารางแผนงาน)</span></div>${dayList(list.map((date, i) => ({ date, text: texts[i] || "" })))}
+        <a class="btn big" href="#/job/${esc(id)}/schedule">แก้ในตารางแผนงาน</a>`;
+      return;
+    }
     box.hidden = !(n > 1 || (n === 1 && plan[0]));
     box.innerHTML = box.hidden ? "" : `<div class="jf-label">แผนงานรายวัน <span class="muted small">(ไม่บังคับ · เว้นว่างวันที่ยังไม่รู้ได้)</span></div>${Array.from({ length: n }, (_, i) => `<label>วันที่ ${i + 1} · ${dowDate(list[i])}<textarea rows="2" data-day="${i}" placeholder="วันนั้นทำอะไร">${esc(plan[i] || "")}</textarea></label>`).join("")}`;
     $$("textarea", box).forEach((t) => t.addEventListener("input", () => { plan[+t.dataset.day] = t.value; }));
@@ -1299,7 +1316,7 @@ function viewJobForm(id) {
     const gaps = list.length > 0 && list.length < rangeDates(first, last).length;
     return {
       ...(gaps || src.workDates?.length ? { workDates: gaps ? list : [] } : {}),
-      ...(days.length || src.dayPlan?.length ? { dayPlan: days } : {}),
+      ...(fromSch ? { dayPlan: planFromSchedule(src.schedule, list) } : days.length || src.dayPlan?.length ? { dayPlan: days } : {}),
       title: f.title.value.trim(), province: f.province.value,
       jobType: ($("input[name=jobType]:checked", f) || {}).value || "",
       docNo: f.docNo.value.trim(), status: f.status.value,
@@ -1329,7 +1346,7 @@ function viewJobForm(id) {
     custom = !!d.workDates?.length; daysKey = "";
     offDays = new Set(custom ? formRange().filter((x) => !d.workDates.includes(x)) : []);
     drawDays();
-    plan = [...(d.dayPlan || [])]; planKey = ""; drawPlan();
+    plan = [...jobPlan(d)]; planKey = ""; drawPlan();
   }
   fill(src);
 
@@ -1588,7 +1605,14 @@ function viewSchedule(id) {
   const workDays = jobDates(j), jobDays = workDays.length || 1;
   const days = Math.min(Math.max(jobDays, ...rows.map((r) => Math.floor(r.e / 2) + 1)), 31);
   let title = j.scheduleTitle ?? (j.detail || "").split("\n")[0];
-  let dirty = false;
+  // ยังไม่มีตาราง แต่กรอกแผนรายวันไว้แล้ว → ตั้งต้นแถวจากแผนรายวันให้เลย
+  let seeded = false;
+  if (edit && !rows.length) {
+    rows.push(...(j.dayPlan || []).slice(0, days).flatMap((t, d) => String(t || "").split("\n").map((x) => x.trim()).filter(Boolean)
+      .map((x) => ({ t: x, note: "", s: d * 2, e: d * 2 + 1, k: x.startsWith("เดินทาง") ? "travel" : "work" }))));
+    seeded = rows.length > 0;
+  }
+  let dirty = seeded;
   const customer = [j.title, j.province ? "จ." + j.province : ""].filter(Boolean).join("  ");
   const dates = Array.from({ length: days }, (_, i) => (workDays[i] ? (j.workDates?.length ? TH_DOW[parseIso(workDays[i]).getDay()] + " " : "") + shortDay(workDays[i]) : ""));
   const slots = (sel) => Array.from({ length: days * 2 }, (_, i) => opt(i, `วันที่ ${Math.floor(i / 2) + 1}${dates[Math.floor(i / 2)] ? ` (${dates[Math.floor(i / 2)]})` : ""} ${i % 2 ? "บ่าย" : "เช้า"}`, sel)).join("");
@@ -1598,8 +1622,9 @@ function viewSchedule(id) {
     <div class="page-head"><h1>ตารางแผนงาน</h1><div class="sub muted">${esc(customer)} · ${j.workDates?.length ? esc(datesLabel(j)) : fmtRange(j.startDate, j.endDate)}</div></div>
     ${edit ? `<section class="panel form sch-form">
       <label class="full">หัวเรื่องของตาราง<input id="schTitle" value="${esc(title)}" placeholder="เช่น งานล้าง Condenser ด้วย High Jet และทำสี"></label>
+      <p class="full muted small">${seeded ? "ดึงจากแผนงานรายวันมาให้แล้ว ตรวจแล้วกดบันทึกตาราง · " : ""}บันทึกแล้วแผนงานรายวันจะอัปเดตตามตารางนี้</p>
       <div class="full" id="schRows"></div>
-      <div class="full sch-btns"><button type="button" class="btn big" id="schAdd">+ เพิ่มขั้นตอน</button>${j.dayPlan?.some((t) => t) ? `<button type="button" class="btn big" id="schPull">ดึงจากแผนรายวัน</button>` : ""}<button type="button" class="btn primary big" id="schSave">บันทึกตาราง</button></div>
+      <div class="full sch-btns"><button type="button" class="btn big" id="schAdd">+ เพิ่มขั้นตอน</button><button type="button" class="btn primary big" id="schSave">บันทึกตาราง</button></div>
     </section>` : ""}
     <section class="panel">
       ${edit ? `<div class="sch-btns"><button type="button" class="btn big" id="schPdf">ดาวน์โหลด PDF</button><button type="button" class="btn big share-line" id="schShare">${ICON.share}แชร์ PDF</button><button type="button" class="btn big" id="schImg">แชร์เป็นรูป</button></div>` : ""}
@@ -1642,15 +1667,9 @@ function viewSchedule(id) {
     rows.push({ t: "", note: "", s, e: s, k: "work" }); drawRows(); later();
     $$('#schRows [data-f="t"]').pop().focus();
   });
-  $("#schPull")?.addEventListener("click", async () => {
-    if (rows.length && !(await confirmBox("ขั้นตอนที่กรอกไว้จะถูกแทนที่ด้วยแผนรายวัน", "แทนที่"))) return;
-    rows.splice(0, rows.length, ...(j.dayPlan || []).slice(0, days).flatMap((t, d) => String(t || "").split("\n").map((x) => x.trim()).filter(Boolean)
-      .map((x) => ({ t: x, note: "", s: d * 2, e: d * 2 + 1, k: x.startsWith("เดินทาง") ? "travel" : "work" }))));
-    drawRows(); later();
-  });
   $("#schSave")?.addEventListener("click", (e) => busy(e.currentTarget, async () => {
     const list = rows.map((r) => ({ t: r.t.trim(), note: r.note.trim(), s: r.s, e: r.e, k: r.k })).filter((r) => r.t);
-    await saveJob(id, { schedule: list, scheduleTitle: title.trim(), updatedAt: new Date().toISOString(), updatedBy: state.user.name });
+    await saveJob(id, { schedule: list, scheduleTitle: title.trim(), dayPlan: planFromSchedule(list, workDays), updatedAt: new Date().toISOString(), updatedBy: state.user.name });
     dirty = false; toast("บันทึกตารางแผนงานแล้ว");
   }));
 
