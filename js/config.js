@@ -16,7 +16,7 @@ export const firebaseConfig = {
 // PUSH_VAPID_KEY: Firebase Console → Project settings → Cloud Messaging → Web Push certificates (กุญแจสาธารณะ ใส่ในเว็บได้)
 // NOTIFY_URL: ลิงก์ Web App ของ apps-script/notify.gs
 export const PUSH_VAPID_KEY = "BLojRhZ5UWPl_IW8MWV0AIA0pVp9xhb-Ibc8szYixZS5sSyFmnb4oBs1sDVuhRoh6Z7KLuC5r-4bYWRU4uLn0k0";
-export const NOTIFY_URL = "";
+export const NOTIFY_URL = "https://script.google.com/macros/s/AKfycbwAoGflZUmgw_bgt1b4DAnCIGD7zWB4cflouG4b2vs67HTDG8uSAr9yyLSpGE8w70SC/exec";
 
 // ลิงก์ Web App ของ Google Apps Script ที่รับรูปไปเก็บใน Google Drive (ดู apps-script/drive-upload.gs) — ว่างไว้ = ปิดการแนบรูป
 export const DRIVE_UPLOAD_URL = "https://script.google.com/macros/s/AKfycbwW1qL2wgq5qWz_NrviKDcUR1wm_-Dmj0b_nsDXpSVhxb1C_CjE6pClsmTdwbMLSnqPdA/exec";
