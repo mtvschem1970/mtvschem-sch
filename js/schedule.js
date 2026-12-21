@@ -2,6 +2,8 @@
 // แถว: { t: รายละเอียด, note: หมายเหตุตัวแดง, s: ช่องเริ่ม, e: ช่องจบ, ts/te: เวลาเริ่ม/จบ, k: "work"|"travel" }  (s,e นับวันละ 2 ครึ่ง · มีเวลาแล้วใช้เวลาวาดแถบ)
 const FONT = "Sarabun, sans-serif";
 const COLORS = { work: "#00a64f", travel: "#ffc000" };
+const TEAM_COLORS = { A: "#2563eb", B: "#9333ea", C: "#e8590c" };   // งานที่แยกทีมใช้สีประจำทีม (เดินทางยังเป็นสีเหลือง)
+const barColor = (r) => (r.k === "travel" ? COLORS.travel : TEAM_COLORS[r.team] || COLORS.work);
 
 function wrap(ctx, text, width) {
   const seg = window.Intl && Intl.Segmenter ? new Intl.Segmenter("th", { granularity: "word" }) : null;
@@ -34,7 +36,7 @@ export async function loadFonts() {
 }
 
 // opt: { title, customer, rows, days, dates: ["1 ก.พ.", ...] }
-export function drawSchedule({ title, customer, rows, days, dates }) {
+export function drawSchedule({ title, customer, rows, days, dates, legend = [] }) {
   const W_NO = 52, W_TASK = 360, W_DATE = 86, W_DAY = 70, PAD = 24;
   const left = W_NO + W_TASK + W_DATE * 2;
   const width = Math.max(left + W_DAY * days, 900) + PAD * 2;
@@ -45,7 +47,7 @@ export function drawSchedule({ title, customer, rows, days, dates }) {
 
   font(15);
   const body = rows.map((r) => {
-    const main = wrap(ctx, r.t, W_TASK - 16).map((s) => [s, "#000"]);
+    const main = wrap(ctx, (r.team ? `[ทีม ${r.team}] ` : "") + r.t, W_TASK - 16).map((s) => [s, "#000"]);
     const note = r.note ? wrap(ctx, r.note, W_TASK - 16).map((s) => [s, "#d40000"]) : [];
     const lines = [...main, ...note];
     return { r, lines, h: Math.max(r.ts || r.te ? 40 : 28, lines.length * 21 + 8) };
@@ -56,7 +58,10 @@ export function drawSchedule({ title, customer, rows, days, dates }) {
   const custLines = wrap(ctx, customer, width - PAD * 2);
   const top = PAD + 46 + 36 + titleLines.length * 30 + custLines.length * 24 + 16;
   const headH = 46;
-  const height = top + headH + body.reduce((n, b) => n + b.h, 0) + PAD;
+  font(14);
+  const keys = legend.flatMap(({ k, text }) => wrap(ctx, text, width - PAD * 2 - 24).map((line, n) => ({ line, color: n ? null : TEAM_COLORS[k] })));
+  const legendH = keys.length ? keys.length * 22 + 10 : 0;
+  const height = top + headH + body.reduce((n, b) => n + b.h, 0) + legendH + PAD;
 
   const scale = Math.min(2, 4096 / width);
   canvas.width = Math.round(width * scale); canvas.height = Math.round(height * scale);
@@ -100,12 +105,15 @@ export function drawSchedule({ title, customer, rows, days, dates }) {
     });
     const from = Math.floor(r.s / 2) + (r.ts ? at(r.ts) : (r.s % 2) / 2);
     const to = Math.floor(r.e / 2) + (r.te ? at(r.te) : r.e % 2 ? 1 : 0.5);
-    ctx.fillStyle = COLORS[r.k] || COLORS.work;
+    ctx.fillStyle = barColor(r);
     const barW = Math.max((to - from) * dayW, 5);
     ctx.fillRect(Math.min(xDay + from * dayW, xDay + days * dayW - barW), y, barW, h);
     for (let d = 0; d < days; d++) box(xDay + d * dayW, y, dayW, h);
     y += h;
   });
+  y += 18;
+  font(14);
+  keys.forEach(({ line, color }) => { if (color) { ctx.fillStyle = color; ctx.fillRect(PAD, y - 7, 14, 14); } text(line, PAD + 22, y); y += 22; });
   return canvas;
 }
 

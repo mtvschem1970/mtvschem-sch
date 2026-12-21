@@ -702,3 +702,5 @@ html[data-theme="dark"] .ia.copy:hover, html[data-theme="dark"] .ia.edit:hover, 
 .day-chips span { display: flex; align-items: center; justify-content: center; min-height: 46px; border: 2px solid var(--line); border-radius: 10px; background: var(--card); color: var(--muted, #64748b); }
 .day-chips input:checked + span { border-color: #2563eb; background: rgba(37, 99, 235, .12); color: inherit; font-weight: 700; }
 .day-chips input:focus-visible + span { outline: 3px solid rgba(37, 99, 235, .4); }
+.sch-teams summary { cursor: pointer; font-weight: 700; padding: .3rem 0; }
+.sch-crew { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: .4rem; margin-top: .4rem; }
