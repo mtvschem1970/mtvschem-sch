@@ -5,7 +5,7 @@ export const JOB_TYPES = [
   { name: "งานRO (ส่งเสริม)", color: "#1d5fb4" },
   { name: "งานส่งเสริมการขาย", color: "#0e8a9a" },
   { name: "งานโปรเจค", color: "#5b53b8" },
-  { name: "งานสัญญาขายเคมี", color: "#1e8a55" },
+  { name: "งานสัญญาขายเคมี", color: "#1b7f4e" },
   { name: "ดูหน้างาน", color: "#b8860b" },
   { name: "อบรมเพื่อเข้าหน้างาน", color: "#b0457a" },
   { name: "งานบ้านเจ้านาย", color: "#c26a1b" },
@@ -77,12 +77,6 @@ export const DETAIL_SNIPPETS = [
   "ล้างคอนเดนเซอร์ / คูลเลอร์ ด้วยน้ำแรงดันสูง",
   "เตรียมเสื้อผ้าค้างคืน",
 ];
-
-// ปุ่มลัดเวลานัดออกเดินทาง
-export const QUICK_TIMES = ["06:00", "07:00", "07:30", "08:00", "08:30", "09:00", "13:00"];
-
-// ฟิลด์ที่ "ช่าง" แก้ได้เอง (บันทึก Report) — ต้องตรงกับ firestore.rules
-export const REPORT_FIELDS = ["status", "statusReason", "gpsLat", "gpsLng", "actualDays", "actualHeadcount", "workStart", "workEnd", "issues", "photos", "driveFolderUrl", "washCounts", "washUse", "reportedAt", "reportedBy"];
 
 // เลเวลพนักงาน: นับจากจำนวนวันที่ออกงานจริง (งานที่จบแล้ว ไม่นับวันหยุด/อบรม/ซื้อของ/งานที่ยกเลิก-เลื่อน)
 export const XP_EXCLUDE_TYPES = ["วันหยุด", "อบรม", "อบรมเพื่อเข้าหน้างาน", "ซื้อของ"];

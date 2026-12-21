@@ -15,8 +15,17 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
-  <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/style.css?v=2">
+  <!-- โหลดล่วงหน้าพร้อมกัน ไม่ต้องรอทีละไฟล์ (เวอร์ชัน Firebase ต้องตรงกับ js/data.js) -->
+  <link rel="modulepreload" href="js/app.js?v=2">
+  <link rel="modulepreload" href="js/data.js?v=2">
+  <link rel="modulepreload" href="js/dates.js?v=2">
+  <link rel="modulepreload" href="js/constants.js?v=2">
+  <link rel="modulepreload" href="js/schedule.js?v=2">
+  <link rel="modulepreload" href="js/config.js?v=2">
+  <link rel="modulepreload" href="https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js" crossorigin>
+  <link rel="modulepreload" href="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js" crossorigin>
+  <link rel="modulepreload" href="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js" crossorigin>
   <script>try { var _t = localStorage.getItem("mtvschem_theme_last"); if (_t === "dark") document.documentElement.dataset.theme = "dark"; } catch (e) {}</script>
 </head>
 <body>
@@ -48,7 +57,7 @@
       <label>รหัสผ่าน
         <input type="password" name="password" required autocomplete="current-password">
       </label>
-      <p id="loginError" class="form-error" hidden></p>
+      <p id="loginError" class="form-error" role="alert" hidden></p>
       <button class="btn primary block" type="submit">เข้าสู่ระบบ</button>
       <button class="btn-link" type="button" id="forgotBtn">ลืมรหัสผ่าน?</button>
       <div id="demoHint" class="demo-hint" hidden></div>
@@ -57,6 +66,7 @@
 
   <!-- แอปหลัก -->
   <div id="app" hidden>
+    <a id="skip" class="skip" href="#view">ข้ามไปเนื้อหา</a>
     <header class="topbar">
       <div class="topbar-row">
         <a class="brand" href="#/calendar">MTVSCHEM SCH <span id="modeBadge" class="badge-demo" hidden>โหมดทดลอง</span></a>
@@ -67,26 +77,26 @@
           <button id="logoutBtn" class="btn ghost sm" type="button">ออกจากระบบ</button>
         </div>
       </div>
-      <nav class="nav" id="nav">
+      <nav class="nav" id="nav" aria-label="เมนูหลัก">
         <a href="#/calendar" data-nav="calendar"><svg class="ico" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg><span>แผนงาน</span></a>
         <a href="#/jobs" data-nav="jobs"><svg class="ico" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/></svg><span>ข้อมูลรวม</span></a>
         <a href="#/job/new" data-nav="new" data-editor><svg class="ico" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>กรอกแผนงาน</span></a>
         <a href="#/announcements" data-nav="announcements" data-editor><svg class="ico" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 9v6h3l6 4V5L8 9H5z"/><path d="M17.5 9a4 4 0 0 1 0 6"/></svg><span>ประกาศ</span></a>
-        <a href="#/employees" data-nav="employees" data-editor><svg class="ico" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.3 2.7-5.5 6-5.5s6 2.2 6 5.5"/><path d="M16 5.2a3 3 0 0 1 0 5.6M18 14.8c1.8.7 3 2.4 3 5.2"/></svg><span>พนักงาน</span></a>
-        <a href="#/trainings" data-nav="trainings" data-editor><svg class="ico" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3V4z"/><path d="M8 17h11"/></svg><span>สถานะการอบรม</span></a>
-        <a href="#/users" data-nav="users" data-admin hidden><svg class="ico" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="3.5"/><path d="M5 20c0-3.5 3-6 7-6s7 2.5 7 6"/></svg><span>ผู้ใช้งาน</span></a>
+        <a href="#/employees" data-nav="employees" class="nav-2" data-editor><svg class="ico" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.3 2.7-5.5 6-5.5s6 2.2 6 5.5"/><path d="M16 5.2a3 3 0 0 1 0 5.6M18 14.8c1.8.7 3 2.4 3 5.2"/></svg><span>พนักงาน</span></a>
+        <a href="#/trainings" data-nav="trainings" class="nav-2" data-editor><svg class="ico" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3V4z"/><path d="M8 17h11"/></svg><span>สถานะการอบรม</span></a>
+        <a href="#/users" data-nav="users" class="nav-2" data-admin hidden><svg class="ico" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="3.5"/><path d="M5 20c0-3.5 3-6 7-6s7 2.5 7 6"/></svg><span>ผู้ใช้งาน</span></a>
+        <button type="button" id="navMore" class="nav-more" aria-haspopup="dialog"><svg class="ico" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M5 12h.01M12 12h.01M19 12h.01"/></svg><span>เพิ่มเติม</span></button>
       </nav>
     </header>
+    <div id="net" class="net" role="status" hidden></div>
     <main id="view" class="view"></main>
-    <a id="fab" class="fab" href="#/job/new" title="กรอกแผนงาน" aria-label="กรอกแผนงาน" hidden>+</a>
+    <nav aria-label="ทางลัด"><a id="fab" class="fab" href="#/job/new" title="กรอกแผนงาน" aria-label="กรอกแผนงาน" hidden>+</a></nav>
   </div>
 
-  <div id="modal" class="modal" hidden><div class="modal-card" id="modalCard" role="dialog" aria-modal="true"></div></div>
+  <div id="modal" class="modal" hidden><div class="modal-card" id="modalCard" role="dialog" aria-modal="true" tabindex="-1"></div></div>
   <div id="toast" class="toast" hidden></div>
+  <div id="live" class="sr-only" aria-live="polite"></div>
 
-  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/fullcalendar@6.1.15/index.global.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/@fullcalendar/core@6.1.15/locales-all.global.min.js"></script>
-  <script type="module" src="js/app.js" onerror="bootFail()"></script>
+  <script type="module" src="js/app.js?v=2" onerror="bootFail()"></script>
 </body>
 </html>

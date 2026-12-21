@@ -8,6 +8,7 @@
 //  3) Deploy -> New deployment -> Web app -> Execute as: Me | Who has access: Anyone
 //  4) คัดลอกลิงก์ /exec ไปใส่ NOTIFY_URL ใน js/config.js
 //
+// ทำได้ 2 อย่าง: แจ้งเตือนหัวหน้างาน และตั้งรหัสผ่านใหม่ให้ผู้ใช้ (action = resetPassword)
 // ใครเรียกได้: เฉพาะผู้ที่ล็อกอินระบบและเป็นแอดมิน · ข้อความสร้างจากข้อมูลงานในฐานข้อมูลเท่านั้น (ส่งข้อความเองไม่ได้)
 
 var FIREBASE_API_KEY = 'AIzaSyDkr5201JrD0lTnAMUiYXZ-_aqnN13P3ao';
@@ -16,6 +17,7 @@ var FIREBASE_PROJECT = 'mtvschem-sch';
 function doPost(e) {
   try {
     var req = JSON.parse(e.postData.contents);
+    if (req.action === 'resetPassword') return out_(resetPassword_(req));
     if (!/^[A-Za-z0-9_-]+$/.test(String(req.jobId || ''))) return out_({ ok: false, error: 'bad job' });
     var uid = uidFromToken_(req.idToken);
     if (!uid) return out_({ ok: false, error: 'unauthorized' });
@@ -46,6 +48,28 @@ function doPost(e) {
     console.error(err);
     return out_({ ok: false, error: String(err) });
   }
+}
+
+// แอดมินตั้งรหัสผ่านใหม่ให้ผู้ใช้ที่ลืมรหัส (บัญชีใช้ชื่อผู้ใช้ ไม่มีอีเมลจริง จึงส่งลิงก์รีเซ็ตไม่ได้)
+// ใช้สิทธิ์เจ้าของโปรเจกต์ (scope identitytoolkit) · ผู้เรียกต้องเป็นแอดมินที่ยังเปิดใช้งาน และตั้งให้ได้เฉพาะบัญชีที่มีใน users
+function resetPassword_(req) {
+  var pw = String(req.password || ''), target = String(req.uid || '');
+  if (!/^[A-Za-z0-9_-]+$/.test(target)) return { ok: false, error: 'bad user' };
+  if (pw.length < 6 || pw.length > 60) return { ok: false, error: 'รหัสผ่านต้องยาว 6-60 ตัว' };
+  var uid = uidFromToken_(req.idToken);
+  if (!uid) return { ok: false, error: 'unauthorized' };
+  var me = getDoc_('users/' + uid, req.idToken);
+  if (!me || me.role !== 'admin' || me.active === false) return { ok: false, error: 'unauthorized' };
+  var user = getDoc_('users/' + target, req.idToken);
+  if (!user || !user.role) return { ok: false, error: 'ไม่พบผู้ใช้นี้' };
+  var r = UrlFetchApp.fetch('https://identitytoolkit.googleapis.com/v1/projects/' + FIREBASE_PROJECT + '/accounts:update', {
+    method: 'post', contentType: 'application/json', muteHttpExceptions: true,
+    headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken(), 'x-goog-user-project': FIREBASE_PROJECT },
+    payload: JSON.stringify({ localId: target, password: pw })
+  });
+  if (r.getResponseCode() === 200) return { ok: true };
+  console.error(r.getResponseCode() + ' ' + r.getContentText().slice(0, 300));
+  return { ok: false, error: 'ระบบล็อกอินไม่ยอมรับ (' + r.getResponseCode() + ')' };
 }
 
 function doGet() { return out_({ ok: true, service: 'mtvschem-notify' }); }

@@ -1,7 +1,8 @@
-import { api, MODE } from "./data.js";
-import { drawSchedule, loadFonts, pdfBlob, pngBlob } from "./schedule.js";
-import { DRIVE_UPLOAD_URL, NOTIFY_URL, PUSH_VAPID_KEY } from "./config.js";
-import { PROVINCES, JOB_TYPES, LEGACY_JOB_TYPES, typeHiddenInList, typeColor, typeEmoji, STATUSES, TEAMS, ROLES, COURSES, TRAINING_STATUS, DETAIL_SNIPPETS, LEVELS, XP_EXCLUDE_TYPES, DEFAULT_JOB_TYPES, DEFAULT_SNIPPETS, DEFAULT_STATUSES, CORE_STATUS_KEYS, statusText, applySettings, PHOTO_PHASES, MAX_PHOTOS, WASH_ITEMS, DEFAULT_WASH_ITEMS, CHEMICALS } from "./constants.js";
+import { api, MODE } from "./data.js?v=2";
+import { drawSchedule, loadFonts, pdfBlob, pngBlob } from "./schedule.js?v=2";
+import { DRIVE_UPLOAD_URL, NOTIFY_URL, PUSH_VAPID_KEY } from "./config.js?v=2";
+import { pad, isoOf, today, parseIso, addDays, rangeDates, jobDates, dateBlocks, tripInfo, clashKind, empSpan, countInRange, empDaysInMonth, same, changedKeys } from "./dates.js?v=2";
+import { PROVINCES, JOB_TYPES, LEGACY_JOB_TYPES, typeHiddenInList, typeColor, typeEmoji, STATUSES, TEAMS, ROLES, COURSES, TRAINING_STATUS, DETAIL_SNIPPETS, LEVELS, XP_EXCLUDE_TYPES, DEFAULT_JOB_TYPES, DEFAULT_SNIPPETS, DEFAULT_STATUSES, CORE_STATUS_KEYS, statusText, applySettings, PHOTO_PHASES, MAX_PHOTOS, WASH_ITEMS, DEFAULT_WASH_ITEMS, CHEMICALS } from "./constants.js?v=2";
 
 /* ================================================================ helpers */
 const $ = (s, el = document) => el.querySelector(s);
@@ -11,11 +12,6 @@ const safeUrl = (u) => (/^https?:\/\//i.test(String(u || "").trim()) ? String(u)
 const view = $("#view");
 
 const TH_M = ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."];
-const pad = (n) => String(n).padStart(2, "0");
-const isoOf = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-const today = () => isoOf(new Date());
-const parseIso = (iso) => new Date(iso + "T00:00:00");
-function addDays(iso, n) { const d = parseIso(iso); d.setDate(d.getDate() + n); return isoOf(d); }
 function fmtDate(iso) {
   if (!iso) return "-";
   const [y, m, d] = iso.slice(0, 10).split("-").map(Number);
@@ -25,28 +21,108 @@ function fmtDateTime(v) { if (!v) return "-"; return `${fmtDate(v)} ${v.length >
 // เวลาที่บันทึกจากเครื่อง (ISO แบบ UTC) → แสดงเป็นเวลาท้องถิ่น
 function fmtStamp(iso) { if (!iso) return "-"; const d = new Date(iso); return isNaN(d) ? "-" : `${fmtDate(isoOf(d))} ${pad(d.getHours())}:${pad(d.getMinutes())} น.`; }
 const fmtRange =(s, e) => (!e || s === e ? fmtDate(s) : `${fmtDate(s)} – ${fmtDate(e)}`);
-const daysBetween = (s, e) => Math.round((parseIso(e || s) - parseIso(s)) / 864e5) + 1;
 const money = (n) => (n || n === 0 ? Number(n).toLocaleString("th-TH") + " บาท" : "-");
 const opt = (v, label, sel) => `<option value="${esc(v)}" ${String(v) === String(sel ?? "") ? "selected" : ""}>${esc(label)}</option>`;
 const numOrNull = (v) => (v === "" || v == null ? null : Number(v));
 
 function toast(msg, type = "") {
   const t = $("#toast");
-  t.textContent = msg; t.className = "toast " + type; t.hidden = false;
-  clearTimeout(toast._t); toast._t = setTimeout(() => (t.hidden = true), 2800);
+  t.textContent = msg; t.className = "toast " + type; t.hidden = false; announce(msg);
+  clearTimeout(toast._t); toast._t = setTimeout(() => (t.hidden = true), type === "error" || msg.length > 45 ? 5000 : 2800);
 }
+// ข้อความสำหรับโปรแกรมอ่านหน้าจอ (พื้นที่ประกาศอยู่ใน index.html)
+function announce(msg) { const l = $("#live"); if (l) { l.textContent = ""; setTimeout(() => (l.textContent = msg), 50); } }
 let pickCal = null; // ปฏิทินในหน้าต่างเลือกวันที่
+/* หน้าต่างย่อยมีกล่องเดียวทั้งแอป: เปิดใหม่ = แทนที่ของเดิม (ตัวแปรที่ชี้ไปยังเนื้อหาเดิมจะใช้ไม่ได้แล้ว)
+   เปิดแล้วโฟกัสเข้าหน้าต่าง · ส่วนอื่นของหน้ากดไม่ได้ (inert) · ปิดแล้วโฟกัสกลับปุ่มเดิม */
+let modalOpener = null, modalHook = null, modalDirty = false;
+function runModalHook() { const f = modalHook; modalHook = null; if (f) f(); }
 function openModal(html) {
-  $("#modalCard").className = "modal-card";
-  $("#modalCard").innerHTML = html; $("#modal").hidden = false;
-  return $("#modalCard");
+  const card = $("#modalCard");
+  runModalHook();
+  if ($("#modal").hidden) modalOpener = document.activeElement;
+  modalDirty = false;
+  card.className = "modal-card"; card.removeAttribute("style"); card.tabIndex = -1;
+  card.innerHTML = html; $("#modal").hidden = false;
+  const h = $("h2", card);
+  if (h) { h.id = "modalTitle"; card.setAttribute("aria-labelledby", "modalTitle"); } else card.removeAttribute("aria-labelledby");
+  $("#app").inert = true;
+  card.focus({ preventScroll: true });
+  return card;
 }
 function closeModal() {
   if (pickCal) { pickCal.destroy(); pickCal = null; }
-  $("#modal").hidden = true; $("#modalCard").innerHTML = "";
+  if ($("#modal").hidden) return;
+  $("#modal").hidden = true; $("#modalCard").innerHTML = ""; $("#app").inert = false;
+  const back = modalOpener; modalOpener = null;
+  if (back && back.isConnected && back !== document.body) back.focus({ preventScroll: true });
+  runModalHook();
 }
-$("#modal").addEventListener("click", (e) => { if (e.target.id === "modal") closeModal(); });
-document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("#modal").hidden) closeModal(); });
+// แตะนอกกรอบ/กด Esc: ปิดได้ ยกเว้นพิมพ์อะไรค้างไว้ (กันข้อมูลหายเพราะแตะพลาด)
+function dismissModal() {
+  if (modalDirty) return toast("มีข้อมูลที่กรอกค้างไว้ ถ้าต้องการปิดให้กด ยกเลิก", "error");
+  closeModal();
+}
+$("#modalCard").addEventListener("input", (e) => { if (e.target.type !== "search") modalDirty = true; });
+$("#modal").addEventListener("click", (e) => { if (e.target.id === "modal") dismissModal(); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("#modal").hidden) dismissModal(); });
+
+/* ---------- ไลบรารีภายนอก: โหลดเมื่อหน้าที่ใช้เปิดเท่านั้น + ตรวจลายเซ็นไฟล์ (integrity) */
+const LIBS = {
+  fc: ["https://cdn.jsdelivr.net/npm/fullcalendar@6.1.15/index.global.min.js", "sha384-B1OFx8Gy9GjPu8UbUyXbGQpzll9ubAUQ9agInFJ8NnD7nYG1u/CLR+Sqr5yifl4q"],
+  fcTh: ["https://cdn.jsdelivr.net/npm/@fullcalendar/core@6.1.15/locales/th.global.min.js", "sha384-Ltyiri3QnBAT63URZEoImZq3TGrBzVmavpR8eRs0zg0iXLsX6u5panx9IAUinkuw"],
+  leaflet: ["https://unpkg.com/leaflet@1.9.4/dist/leaflet.js", "sha384-cxOPjt7s7Iz04uaHJceBmS+qpjv2JkIHNVcuOrM+YHwZOmJGBXI00mdUXEq65HTH"],
+  leafletCss: ["https://unpkg.com/leaflet@1.9.4/dist/leaflet.css", "sha384-sHL9NAb7lN7rfvG5lfHpm643Xkcjzp4jFvuavGOndn6pjVqS6ny56CAt3nsEVT4H"],
+  excel: ["https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js", "sha384-Pqp51FUN2/qzfxZxBCtF0stpc9ONI6MYZpVqmo8m20SoaQCzf+arZvACkLkirlPz"],
+};
+const libDone = {};
+function loadLib(k) {
+  return (libDone[k] ||= new Promise((ok, no) => {
+    const [url, sri] = LIBS[k], css = url.endsWith(".css"), el = document.createElement(css ? "link" : "script");
+    if (css) { el.rel = "stylesheet"; el.href = url; } else el.src = url;
+    el.integrity = sri; el.crossOrigin = "anonymous"; el.onload = () => ok();
+    el.onerror = () => { delete libDone[k]; el.remove(); no(new Error("โหลดส่วนประกอบไม่ได้ ตรวจสอบอินเทอร์เน็ต")); };
+    document.head.appendChild(el);
+  }));
+}
+let fcReady = false;
+const needCalendar = () => (fcReady ? Promise.resolve() : loadLib("fc").then(() => loadLib("fcTh")).then(() => { fcReady = true; }));
+const needLeaflet = () => Promise.all([loadLib("leafletCss"), loadLib("leaflet")]);
+
+/* ---------- ร่างอัตโนมัติ: เก็บในเครื่องแยกตามผู้ใช้และงาน อายุ 7 วัน */
+const DRAFT_DAYS = 7;
+const draftKey = (kind, id) => `mtvschem_draft_${state.user.uid}_${kind}_${id || "new"}`;
+function readDraft(key) {
+  try { const d = JSON.parse(localStorage.getItem(key)); if (d && Date.now() - (d.savedAt || 0) < DRAFT_DAYS * 864e5) return d; localStorage.removeItem(key); } catch { /* ignore */ }
+  return null;
+}
+let flushDraft = null;   // หน้าฟอร์มที่เปิดอยู่: บันทึกร่างทันที คืน true ถ้ามีอะไรให้เก็บ
+// make() คืนข้อมูลร่าง หรือ null ถ้ายังไม่มีอะไรเปลี่ยน
+function draftSaver(key, make) {
+  let timer = null, stopped = false;
+  const now = () => {
+    clearTimeout(timer);
+    if (stopped) return false;
+    const d = make();
+    try { if (d) localStorage.setItem(key, JSON.stringify({ ...d, savedAt: Date.now() })); } catch { return false; }
+    return !!d;
+  };
+  flushDraft = now;
+  return {
+    later: () => { clearTimeout(timer); timer = setTimeout(now, 400); }, now,
+    clear: () => { stopped = true; clearTimeout(timer); localStorage.removeItem(key); if (flushDraft === now) flushDraft = null; },
+    drop: () => { clearTimeout(timer); localStorage.removeItem(key); },
+  };
+}
+window.addEventListener("pagehide", () => flushDraft && flushDraft());
+document.addEventListener("visibilitychange", () => { if (document.hidden && flushDraft) flushDraft(); });
+const draftBarHtml = `<div id="draftBar" class="alert draft-bar" hidden><span></span>
+      <span class="actions"><button type="button" class="btn sm primary" id="useDraft">กรอกต่อ</button><button type="button" class="btn sm" id="dropDraft">ทิ้ง</button></span></div>`;
+function showDraftBar(text, use, drop) {
+  const bar = $("#draftBar"); bar.hidden = false; $("span", bar).textContent = text;
+  $("#useDraft").onclick = () => { bar.hidden = true; use(); };
+  $("#dropDraft").onclick = () => { bar.hidden = true; drop(); };
+}
 const ICON = {
   copy: `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg>`,
   edit: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4z"/><path d="M13.5 6.5l4 4"/></svg>`,
@@ -67,19 +143,28 @@ function confirmBox(msg, okLabel = "ยืนยัน", opts = {}) {
       : openModal(`<h2>ยืนยัน</h2><p>${esc(msg)}</p>
           <div class="form-actions"><button class="btn ghost" data-x>ยกเลิก</button><button class="btn primary" data-ok>${esc(okLabel)}</button></div>`);
     if (opts.danger) c.classList.add("danger");
+    modalHook = () => res(false);   // ปิดด้วยวิธีอื่น (Esc / แตะนอกกรอบ / เปลี่ยนหน้า) = ยกเลิก
     $("[data-x]", c).onclick = () => { closeModal(); res(false); };
-    $("[data-ok]", c).onclick = () => { closeModal(); res(true); };
+    $("[data-ok]", c).onclick = () => { modalHook = null; closeModal(); res(true); };
   });
 }
-async function busy(btn, fn) {
-  btn.disabled = true;
+const ERR_TH = { "permission-denied": "บัญชีนี้ไม่มีสิทธิ์ทำรายการนี้", unavailable: "เชื่อมต่ออินเทอร์เน็ตไม่ได้", "resource-exhausted": "ใช้โควตาฐานข้อมูลของวันนี้เต็มแล้ว ลองใหม่พรุ่งนี้", "not-found": "ไม่พบรายการนี้ อาจถูกลบไปแล้ว" };
+const errText = (e) => ERR_TH[e.code] || e.message || e.code;
+// opts.wait = ข้อความบนปุ่มระหว่างรอ (เฉพาะปุ่มหลัก) · opts.fail = คำนำหน้าเมื่อไม่สำเร็จ
+async function busy(btn, fn, { wait = "กำลังบันทึก…", fail = "บันทึกไม่สำเร็จ" } = {}) {
+  const label = btn.matches?.("button.primary") ? btn.innerHTML : null;
+  btn.disabled = true; btn.setAttribute?.("aria-busy", "true");
+  if (label != null) btn.textContent = wait;
   try { return await fn(); }
-  catch (e) { console.error(e); toast("บันทึกไม่สำเร็จ: " + (e.code || e.message), "error"); }
-  finally { btn.disabled = false; }
+  catch (e) { console.error(e); toast(`${fail}: ${errText(e)}`, "error"); }
+  finally { btn.disabled = false; btn.removeAttribute?.("aria-busy"); if (label != null) btn.innerHTML = label; }
 }
+// แจ้งผลการบันทึก: ถ้ายังส่งไม่ถึงเซิร์ฟเวอร์ (ไม่มีเน็ต) บอกให้ชัดว่าเก็บไว้ในเครื่องแล้ว
+const savedToast = (msg) => toast(api.lastQueued() ? "เก็บไว้ในเครื่องแล้ว ระบบจะส่งให้เองเมื่อมีสัญญาณ" : msg);
+window.addEventListener("mtv-write-failed", (e) => toast("รายการที่รอส่งบันทึกไม่สำเร็จ: " + errText(e.detail || {}), "error"));
 
 /* ================================================================ state & permissions */
-const state = { user: null, jobs: [], employees: [], announcements: [], settings: null, xpBase: null, fullJobs: false, jobsCutoff: "" };
+const state = { user: null, jobs: [], employees: [], announcements: [], settings: null, xpBase: null, privOk: false, fullJobs: false, jobsCutoff: "" };
 let calendar = null, map = null, calDate = null;
 
 const role = () => state.user?.role;
@@ -95,6 +180,32 @@ const activeEmps = () => state.employees.filter((e) => e.active !== false);
 
 // โหลดข้อมูล + ติดตามแบบ realtime: ข้อมูลเปลี่ยนที่เครื่องไหน ทุกเครื่องที่เปิดอยู่เห็นทันทีโดยไม่ต้องรีเฟรช
 let unsubs = [], refreshTimer = null, dirty = false;
+/* ข้อมูลส่วนตัวพนักงาน (เบอร์โทร อีเมล ใบรับรอง) เก็บแยกใน employeePrivate และต้นทุนงานเก็บใน jobCosts — อ่านได้เฉพาะแอดมิน/หัวหน้างาน (ดู firestore.rules)
+   state.privOk = Rules ชุดใหม่เผยแพร่แล้ว · ถ้ายัง ระบบใช้ที่เก็บเดิมไปก่อน ข้อมูลเดิมที่ยังไม่ย้ายก็ยังอ่านได้ */
+const PRIV_FIELDS = ["phone", "email", "trainings"];
+let empBase = [], empPriv = new Map();
+function rebuildEmps() { state.employees = empBase.map((e) => ({ ...e, ...(empPriv.get(e.id) || {}) })); sortEmps(); }
+async function saveEmp(id, data) {
+  const priv = pickKeys(data, PRIV_FIELDS), base = state.privOk ? Object.fromEntries(Object.entries(data).filter(([k]) => !PRIV_FIELDS.includes(k))) : data;
+  let nid = id;
+  if (!id) nid = (await api.add("employees", base)).id;
+  else if (Object.keys(base).length) await api.update("employees", id, base);
+  if (state.privOk && Object.keys(priv).length) await api.merge("employeePrivate", nid, priv);
+  return nid;
+}
+const costCache = new Map();
+async function getCost(j) {
+  if (!can.edit()) return null;
+  if (!state.privOk) return j.estCost ?? null;
+  if (!costCache.has(j.id)) { const d = await api.get("jobCosts", j.id); costCache.set(j.id, d ? d.estCost ?? null : j.estCost ?? null); }
+  return costCache.get(j.id);
+}
+async function saveCost(j, value, before) {
+  if (state.privOk) { await api.set("jobCosts", j.id, { estCost: value, updatedAt: new Date().toISOString(), updatedBy: state.user.name }); if ("estCost" in j) await api.dropFields("jobs", j.id, ["estCost"]); }
+  else await api.update("jobs", j.id, { estCost: value });
+  costCache.set(j.id, value);
+  audit("report", j.id, j.title, [{ f: "estCost", a: auditVal("estCost", before), b: auditVal("estCost", value) }]);
+}
 const sortEmps = () => state.employees.sort((a, b) => TEAMS.indexOf(a.team) - TEAMS.indexOf(b.team) || (a.empCode || "").localeCompare(b.empCode || ""));
 // ประหยัดโควตา Firestore: ตอนเปิดเว็บโหลดงานย้อนหลัง 1 ปี + งานในอนาคตก่อน (jobParts.recent)
 // งานเก่ากว่านั้น (jobParts.old) โหลดเพิ่มเมื่อมีคนค้นหา / เปิดหน้าที่ต้องใช้ประวัติทั้งหมด / ดูย้อนหลัง
@@ -131,14 +242,22 @@ async function loadAll() {
   });
   // ถ้ามียอดเลเวลสะสมของงานเก่าเก็บไว้ (xpBase) ใช้วันที่นั้นเป็นจุดตัด ไม่งั้นย้อนหลัง 1 ปี
   state.jobsCutoff = state.xpBase?.cutoff || addDays(today(), -365);
-  await Promise.all(["jobs", "employees", "announcements"].map((col) => new Promise((resolve, reject) => {
+  // หัวหน้างาน/แอดมิน: ข้อมูลส่วนตัวพนักงาน (โหลดไม่ได้เพราะยังไม่เผยแพร่ Rules ใหม่ ก็ใช้ข้อมูลแบบเดิม)
+  empPriv = new Map(); state.privOk = false; costCache.clear();
+  const priv = !can.edit() ? null : new Promise((resolve) => {
+    let first = true;
+    unsubs.push(api.subscribe("employeePrivate", (docs) => {
+      state.privOk = true; empPriv = new Map(docs.map(({ id, ...d }) => [id, d])); rebuildEmps();
+      if (first) { first = false; resolve(); } else scheduleRefresh();
+    }, (err) => { console.warn("employeePrivate", err); if (first) { first = false; resolve(); } }));
+  });
+  await Promise.all([priv, ...["jobs", "employees", "announcements"].map((col) => new Promise((resolve, reject) => {
     let first = true;
     unsubs.push(api.subscribe(col, (docs) => {
-      if (col === "jobs") { jobParts.recent = docs; mergeJobs(); } else state[col] = docs;
-      if (col === "employees") sortEmps();
+      if (col === "jobs") { jobParts.recent = docs; mergeJobs(); } else if (col === "employees") { empBase = docs; rebuildEmps(); } else state[col] = docs;
       if (first) { first = false; resolve(); } else scheduleRefresh();
     }, (err) => { if (first) { first = false; reject(err); } else console.warn(err); }, col === "jobs" ? { where: ["startDate", ">=", state.jobsCutoff] } : undefined));
-  })));
+  }))]);
 }
 function scheduleRefresh() { clearTimeout(refreshTimer); refreshTimer = setTimeout(refreshView, 250); }
 // วาดหน้าปัจจุบันใหม่เมื่อข้อมูลเปลี่ยน — แต่ไม่วาดทับตอนกำลังกรอกฟอร์ม/พิมพ์/เปิดหน้าต่างย่อย เพื่อไม่ให้ข้อมูลที่พิมพ์หาย
@@ -162,7 +281,7 @@ const AUDIT_FIELDS = {
   empRanges: "ช่วงวันที่ของพนักงานแต่ละคน", transfers: "ประวัติการโอนคน", urgent: "งานด่วน/แทรก", tripMode: "รูปแบบการเดินทาง", gpsLat: "พิกัด (ละติจูด)", gpsLng: "พิกัด (ลองจิจูด)", washCounts: "อุปกรณ์ที่ล้าง", washUse: "น้ำ/เคมีที่ใช้ล้าง", photos: "รูปประกอบ", driveFolderUrl: "โฟลเดอร์รูป", leadName: "หัวหน้างานจัดทีม", dayPlan: "แผนงานรายวัน", workDates: "วันที่เข้างาน", schedule: "ตารางแผนงาน", scheduleTitle: "หัวเรื่องตารางแผนงาน", dayReport: "บันทึกงานรายวัน", dayReportSrc: "ที่มาบันทึกรายวัน",
 };
 const AUDIT_SKIP = new Set(["leadUid", "updatedAt", "updatedBy", "createdAt", "createdBy", "reportedAt", "reportedBy"]);
-const AUDIT_ACTIONS = { create: "สร้างงาน", update: "แก้ไขแผนงาน", report: "บันทึก Report", delete: "ลบงาน", import: "นำเข้าข้อมูล", backup: "สำรองข้อมูล", restore: "กู้คืนข้อมูล", transfer: "โอนคนระหว่างงาน" };
+const AUDIT_ACTIONS = { create: "สร้างงาน", update: "แก้ไขแผนงาน", report: "บันทึก Report", delete: "ลบงาน", import: "นำเข้าข้อมูล", backup: "สำรองข้อมูล", restore: "กู้คืนข้อมูล", transfer: "โอนคนระหว่างงาน", password: "ตั้งรหัสผ่านใหม่" };
 function auditVal(k, v) {
   if (v == null || v === "") return "-";
   if (k === "employeeIds") return (v || []).map(empName).join(", ") || "-";
@@ -192,6 +311,16 @@ async function audit(action, jobId, title, changes) {
   try { await api.log({ action, jobId: jobId || "", title: title || "", user: state.user.name, role: state.user.role, changes: (changes || []).slice(0, 40) }); }
   catch (e) { console.warn("audit log failed", e); }
 }
+// ก่อนบันทึกทับ: ช่องที่กำลังจะเขียน (keys) ถูกคนอื่นแก้ระหว่างที่เปิดฟอร์มอยู่หรือไม่ (เทียบกับข้อมูล realtime ในเครื่อง ไม่อ่านฐานข้อมูลเพิ่ม)
+async function okToWrite(id, opened, data, keys) {
+  const cur = findJob(id);
+  if (!cur) { toast("งานนี้ถูกลบไปแล้ว จึงบันทึกไม่ได้", "error"); return false; }
+  const hit = keys.filter((k) => !same(cur[k], opened[k]) && !same(cur[k], data[k]));
+  if (!hit.length) return true;
+  const names = [...new Set(hit.map((k) => AUDIT_FIELDS[k] || k))].join(", ");
+  return confirmBox(`${cur.updatedBy || cur.reportedBy || "ผู้ใช้อื่น"} แก้ “${names}” ของงานนี้ระหว่างที่คุณกรอกอยู่ ถ้าบันทึก ค่าของคุณจะทับค่าใหม่นั้น`, "บันทึกทับ");
+}
+const pickKeys = (o, keys) => Object.fromEntries(keys.filter((k) => k in o).map((k) => [k, o[k]]));
 async function saveJob(id, data) {
   let rid = id;
   if (id) {
@@ -298,7 +427,34 @@ $("#themeBtn").addEventListener("click", async () => {
   try { await api.update("users", state.user.uid, { theme: next }); } catch (e) { console.warn("theme not synced", e); }
 });
 $("#forgotBtn").addEventListener("click", () => showLoginError("ลืมรหัสผ่าน กรุณาติดต่อผู้ดูแลระบบเพื่อตั้งรหัสผ่านใหม่"));
-$("#logoutBtn").addEventListener("click", () => api.logout());
+async function logout() {
+  if (await api.hasPending() && !(await confirmBox("มีรายการที่ยังส่งไม่ถึงระบบเพราะไม่มีสัญญาณ ถ้าออกตอนนี้รายการเหล่านั้นจะหาย", "ออกจากระบบ"))) return;
+  api.logout();
+}
+$("#logoutBtn").addEventListener("click", logout);
+/* แถบสถานะการเชื่อมต่อ: แสดงเมื่อออฟไลน์ หรือมีรายการรอส่งนานเกิน 3 วินาที */
+let waitingWrites = 0, netTimer = null;
+function drawNet() {
+  const el = $("#net"); if (!el) return;
+  const off = navigator.onLine === false;
+  el.hidden = !(state.user && (off || waitingWrites));
+  el.textContent = off ? "ไม่มีสัญญาณอินเทอร์เน็ต · บันทึกได้ตามปกติ ระบบจะเก็บไว้ในเครื่องแล้วส่งให้เองเมื่อมีสัญญาณ" : "กำลังส่งรายการที่ค้างอยู่…";
+}
+window.addEventListener("online", drawNet); window.addEventListener("offline", drawNet);
+let syncOn = false;
+function watchSync() {
+  if (syncOn) return; syncOn = true;
+  api.onSync((n) => { waitingWrites = n; clearTimeout(netTimer); netTimer = setTimeout(drawNet, n ? 3000 : 0); });
+}
+// มือถือ: เมนูรอง + บัญชี รวมอยู่ในปุ่ม "เพิ่มเติม"
+$("#navMore")?.addEventListener("click", () => {
+  const items = $$("#nav a.nav-2:not([hidden])").map((a) => `<a class="btn big" href="${a.getAttribute("href")}">${$("svg", a).outerHTML}${esc($("span", a).textContent)}</a>`).join("");
+  const c = openModal(`<h2>เพิ่มเติม</h2><p class="muted small">${esc($("#userName").textContent)}</p><div class="sheet-acts">${items}
+    <button type="button" class="btn big" data-pw>เปลี่ยนรหัสผ่าน</button><button type="button" class="btn big" data-out>ออกจากระบบ</button><button type="button" class="btn big ghost" data-x>ปิด</button></div>`);
+  $("[data-x]", c).onclick = closeModal; $("[data-pw]", c).onclick = openChangePassword; $("[data-out]", c).onclick = () => { closeModal(); logout(); };
+  $$("a", c).forEach((a) => a.addEventListener("click", () => setTimeout(closeModal, 0)));   // แตะหน้าที่เปิดอยู่แล้วก็ปิดเมนู
+});
+$("#loginForm").addEventListener("focusin", () => needCalendar().catch(() => {}), { once: true });   // โหลดปฏิทินรอไว้ระหว่างพิมพ์รหัส
 
 if (MODE === "demo") {
   $("#modeBadge").hidden = false;
@@ -316,20 +472,21 @@ api.onAuthChange(async (user, err, retry) => {
   $("#boot").hidden = true;
   cleanup();
   if (retry) {
-    stopListening(); state.user = null;
+    stopListening(); state.user = null; drawNet();
     $("#app").hidden = true; $("#login").hidden = true;
     window.bootFail(err);
     return;
   }
   if (!user) {
     stopListening();
-    state.user = null;
+    state.user = null; usersCache = null; drawNet();
     applyTheme("light"); // หน้าเข้าสู่ระบบใช้โหมดกลางวันเสมอ
     $("#app").hidden = true; $("#login").hidden = false;
     if (err) showLoginError(err);
     return;
   }
   state.user = user;
+  watchSync(); drawNet();
   { let t = user.theme; if (!t) { try { t = localStorage.getItem(themeKey()); } catch { /* ignore */ } } applyTheme(t || "light"); }
   $("#login").hidden = true; $("#app").hidden = false;
   $("#userName").textContent = `${user.name} · ${ROLES[user.role] || user.role}`;
@@ -368,6 +525,7 @@ const routes = [
   [/^#\/audit$/, viewAudit, "users"],
 ];
 function cleanup() {
+  if (flushDraft) { const f = flushDraft; flushDraft = null; if (state.user && f()) toast("เก็บร่างที่กรอกค้างไว้ให้แล้ว เปิดหน้าเดิมเพื่อกรอกต่อ"); }
   if (calendar) { calDate = calendar.getDate(); calendar.destroy(); calendar = null; }
   if (map) { map.remove(); map = null; }
   closeModal();
@@ -381,7 +539,9 @@ function route(opts) {
   for (const [re, fn, nav, need] of routes) {
     const m = h.match(re);
     if (m) {
-      $$("#nav a").forEach((a) => a.classList.toggle("active", a.dataset.nav === nav));
+      $$("#nav a").forEach((a) => { const on = a.dataset.nav === nav; a.classList.toggle("active", on); if (on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); });
+      $("#navMore")?.classList.toggle("active", ["employees", "trainings", "users"].includes(nav));
+      view.classList.toggle("wide", /^#\/(calendar|trainings|map|export)$/.test(h));
       // ปุ่ม + ลอย (มือถือ) ในหน้ารายการงาน/ปฏิทิน/รายละเอียดงาน
       $("#fab").hidden = !(can.edit() && (/^#\/(jobs|calendar)$/.test(h) || /^#\/job\/[^/]+$/.test(h)) && h !== "#/job/new");
       // หน้าที่ต้องใช้ประวัติงานทั้งหมด (หรือเปิดงานเก่าที่ยังไม่ได้โหลด) → โหลดงานเก่าก่อนค่อยวาดหน้า
@@ -392,36 +552,25 @@ function route(opts) {
         return;
       }
       fn(...m.slice(1).map(decodeURIComponent));
-      if (!(opts && opts.keep)) window.scrollTo(0, 0);
+      if (!(opts && opts.keep)) { window.scrollTo(0, 0); focusHeading(); }
       return;
     }
   }
   location.hash = "#/calendar";
 }
-window.addEventListener("hashchange", () => route());
+// ชื่อแท็บตามหัวข้อหน้า + ย้ายโฟกัสไปหัวข้อเมื่อเปลี่ยนหน้า (ให้โปรแกรมอ่านหน้าจอรู้ว่าเปลี่ยนหน้าแล้ว)
+new MutationObserver(() => { const h = $("h1", view); if (h) document.title = `${h.textContent.trim()} · MTVSCHEM SCH`; else if (!state.user) document.title = "MTVSCHEM SCH"; }).observe(view, { childList: true });
+let navigated = false;
+function focusHeading() { if (!navigated) return; const h = $("h1", view); if (h) { h.tabIndex = -1; h.focus({ preventScroll: true }); } }
+window.addEventListener("hashchange", () => { navigated = true; route(); });
+$("#skip")?.addEventListener("click", (e) => { e.preventDefault(); const h = $("h1", view) || view; h.tabIndex = -1; h.focus(); });
 const notFound = () => (view.innerHTML = `<div class="panel empty">ไม่พบข้อมูล <br><a href="#/calendar">กลับหน้าหลัก</a></div>`);
 const denied = () => (view.innerHTML = `<div class="panel empty">บัญชีของคุณไม่มีสิทธิ์ใช้หน้านี้</div>`);
 
 /* ================================================================ shared bits */
 // งานที่ยังไม่มีเลขที่เอกสาร (ไม่นับวันหยุด งานที่ยกเลิก/เลื่อน)
-// วันที่เข้างานจริง: ปกติทุกวันตั้งแต่วันไปถึงวันกลับ · งานที่เข้าเป็นช่วง ๆ เก็บเฉพาะวันไว้ใน workDates
-function rangeDates(s, e) {
-  const out = [];
-  if (s) for (let d = s; d <= (e || s) && out.length < 366; d = addDays(d, 1)) out.push(d);
-  return out;
-}
-const jobDates = (j) => (j.workDates?.length ? j.workDates.filter((d) => d >= j.startDate && d <= (j.endDate || j.startDate)) : rangeDates(j.startDate, j.endDate));
-// รวมวันติดกันเป็นช่วง [[เริ่ม, จบ], ...]
-const dateBlocks = (dates) => dates.reduce((out, d) => { const last = out[out.length - 1]; if (last && addDays(last[1], 1) === d) last[1] = d; else out.push([d, d]); return out; }, []);
 const datesLabel = (j) => dateBlocks(jobDates(j)).map(([s, e]) => shortRange(s, e)).join(", ");
 const jobEvents = (j, ev) => dateBlocks(jobDates(j)).map(([s, e]) => ({ ...ev, start: s, end: addDays(e, 1) }));
-// รูปแบบการเดินทางของงานหลายวัน: ค้างคืน (ค่าเริ่มต้น) หรือ ไปกลับทุกวัน (ไม่ค้างคืน) · งานวันเดียวถือว่าไปกลับอยู่แล้ว
-function tripInfo(j) {
-  const dates = jobDates(j), n = dates.length, nights = n - dateBlocks(dates).length;
-  if (!(n > 1)) return { kind: "single", nights: 0, label: "ไปกลับ (วันเดียว)", short: "" };
-  if (j.tripMode === "daytrip" || !nights) return { kind: "day", nights: 0, label: "ไปกลับทุกวัน (ไม่ค้างคืน)", short: "ไปกลับ" };
-  return { kind: "night", nights, label: `ค้างคืน ${nights} คืน`, short: `ค้าง ${nights} คืน` };
-}
 const waitingDocNo = (j) => !(j.docNo || "").trim() && j.jobType !== "วันหยุด" && !["cancelled", "postponed"].includes(j.status);
 const noStaff = (j) => !(j.employeeIds || []).length && j.jobType !== "วันหยุด" && !["cancelled", "postponed"].includes(j.status);
 const docBadge = (j) => (j.urgent ? `<span class="status urgent">งานด่วน/แทรก</span>` : "") + (waitingDocNo(j) ? `<span class="status docwait">รอหมายเลข</span>` : "") + (noStaff(j) ? `<span class="status nostaff">ยังไม่มีการลิสต์รายชื่อ</span>` : "");
@@ -431,38 +580,26 @@ const typeChip = (t) => (t ? `<span class="chip" style="--c:${typeColor(t)}">${t
 const tTitle = (j) => (typeEmoji(j.jobType) ? typeEmoji(j.jobType) + " " : "") + j.title;
 const firstGlyph = (v) => { v = String(v || "").trim(); if (!v) return ""; try { return [...new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(v)][0].segment; } catch { return Array.from(v).slice(0, 2).join(""); } };
 function showMap(el, lat, lng, label) {
-  if (!window.L || lat == null || lng == null) return;
+  if (lat == null || lng == null) return;
+  if (!window.L) return void needLeaflet().then(() => { if (el.isConnected && !map) showMap(el, lat, lng, label); }).catch(() => { el.innerHTML = `<div class="empty">โหลดแผนที่ไม่ได้ ใช้ลิงก์ Google Maps ด้านบนแทนได้</div>`; });
   map = L.map(el, { scrollWheelZoom: false }).setView([lat, lng], 14);
   L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "© OpenStreetMap" }).addTo(map);
   L.marker([lat, lng]).addTo(map).bindPopup(esc(label));
 }
 const shortDay = (iso) => { const [, m, d] = iso.split("-").map(Number); return `${d} ${TH_M[m - 1]}`; };
 const shortRange = (s, e) => (!e || s === e ? shortDay(s) : s.slice(0, 7) === e.slice(0, 7) ? `${+s.slice(8, 10)}–${shortDay(e)}` : `${shortDay(s)} – ${shortDay(e)}`);
-// เทียบงานใหม่ (a) กับงานเดิม (b): null = ไม่ชนกัน, "chain" = ต่อเนื่อง, "conflict" = ซ้อนกัน
-function clashKind(a, b) {
-  const da = jobDates(a), db = jobDates(b), set = new Set(db), common = da.filter((d) => set.has(d));
-  if (!common.length) return null;
-  if (common.length > 1) return "conflict";
-  const edge = (list) => common[0] === list[0] || common[0] === list[list.length - 1];
-  return edge(da) && edge(db) ? "chain" : "conflict";
-}
-// ช่วงวันที่ที่พนักงานแต่ละคนอยู่ในงานนี้: ปกติ = ช่วงของงาน แต่ถ้าถูกโอนระหว่างงานจะมี empRanges[eid] = { from?, to? } (null = ไม่ได้ร่วมงานเลย)
-function empSpan(j, eid) {
-  const js = j.startDate, je = j.endDate || j.startDate, r = j.empRanges && j.empRanges[eid];
-  const s = r && r.from && r.from > js ? r.from : js, e = r && r.to && r.to < je ? r.to : je;
-  return s <= e ? { startDate: s, endDate: e } : null;
-}
 const spanNote = (j, eid) => {
   const sp = empSpan(j, eid), js = j.startDate, je = j.endDate || j.startDate;
   if (!sp) return ` <small class="muted">(ไม่ได้ร่วมงาน)</small>`;
   const a = sp.startDate !== js ? "ตั้งแต่ " + shortDay(sp.startDate) : "", b = sp.endDate !== je ? "ถึง " + shortDay(sp.endDate) : "";
   return a || b ? ` <small class="muted">(${a}${a && b ? " " : ""}${b})</small>` : "";
 };
-const overlaps =(a, b) => a.startDate <= (b.endDate || b.startDate) && b.startDate <= (a.endDate || a.startDate);
 
 /* ================================================================ มอบหัวหน้างานจัดทีม + แจ้งเตือน */
 // งานที่แอดมินมอบให้หัวหน้างานแล้วแต่ยังไม่มีรายชื่อพนักงาน
 const waitingTeam = (j) => !!j.leadUid && !(j.employeeIds || []).length && !["cancelled", "postponed"].includes(j.status) && (j.endDate || j.startDate) >= today();
+let usersCache = null;    // ผู้ใช้ทั้งหมด (แอดมิน) ใช้ซ้ำในรอบการเปิดเว็บ ไม่อ่านฐานข้อมูลซ้ำ
+const userNames = async () => { usersCache ||= await api.list("users").catch(() => []); return new Map(usersCache.map((u) => [u.id, u.name || u.username || ""])); };
 let plannerList = null;   // รายชื่อหัวหน้างาน (แอดมินอ่านได้เท่านั้น)
 async function loadPlanners() {
   if (!plannerList) plannerList = (await api.list("users")).filter((u) => u.role === "planner" && u.active !== false).map((u) => ({ id: u.id, name: u.name || u.username || "-" })).sort((a, b) => a.name.localeCompare(b.name, "th"));
@@ -518,12 +655,12 @@ function viewJobs() {
   view.innerHTML = `
     <div class="page-head"><h1>ข้อมูลรวม</h1><div class="actions">${can.edit() ? `<a class="btn big" href="#/export" title="ออกรายงานเป็นไฟล์ PDF / Excel">${ICON.sheet}รายงาน<span class="hide-m">&nbsp;PDF/Excel</span></a>` : ""}${can.admin() ? `<a class="btn big" href="#/map" title="ดูว่าไปจังหวัดไหนมาแล้วบ้าง">แผนที่งาน</a>` : ""}${can.admin() ? `<button type="button" class="btn big" id="selToggle" title="ติ๊กเลือกหลายงานแล้วเปลี่ยนประเภทงานทีเดียว">${ICON.check}เลือกหลายงาน</button>` : ""}${can.edit() ? `<a class="btn primary big hide-m" href="#/job/new">+ เพิ่มงาน</a>` : ""}</div></div>
     <div class="filters">
-      <input id="fq" type="search" placeholder="ค้นหา ชื่องาน / รายละเอียด / เลขที่เอกสาร / ชื่อพนักงาน" value="${esc(jf.q)}">
+      <input id="fq" type="search" aria-label="ค้นหางาน" placeholder="ค้นหา ชื่องาน / รายละเอียด / เลขที่เอกสาร / ชื่อพนักงาน" value="${esc(jf.q)}">
       <details class="fmore" ${innerWidth > 760 || [jf.type, jf.status, jf.month, jf.miss, jf.mine].some(Boolean) ? "open" : ""}><summary>ตัวกรองเพิ่มเติม${[jf.type, jf.status, jf.month, jf.miss, jf.mine].filter(Boolean).length ? ` (ใช้อยู่ ${[jf.type, jf.status, jf.month, jf.miss, jf.mine].filter(Boolean).length})` : ""}</summary><div class="fgrid">
-      <select id="ftype"><option value="">ทุกประเภทงาน</option>${[...JOB_TYPES, ...LEGACY_JOB_TYPES].map((t) => opt(t.name, t.name, jf.type)).join("")}</select>
-      <select id="fstatus"><option value="">ทุกสถานะ</option>${Object.entries(STATUSES).map(([k, s]) => opt(k, statusText(s), jf.status)).join("")}</select>
-      <input id="fmonth" type="month" value="${esc(jf.month)}" title="กรองตามเดือน">
-      <select id="fmiss" ${can.edit() ? "" : "hidden"} title="ค้นหางานที่ยังกรอกข้อมูลไม่ครบ"><option value="">ตรวจความครบถ้วนของข้อมูล</option><option value="any" ${jf.miss === "any" ? "selected" : ""}>งานที่ข้อมูลไม่ครบ (เอกสาร/พนักงาน/ประเภท/จังหวัด)${missCount("any")}</option>${Object.entries(MISS).map(([k, v]) => opt(k, `ยังไม่มี${k === "report" ? " " : ""}${v}${missCount(k)}`, jf.miss)).join("")}</select>
+      <select id="ftype" aria-label="ประเภทงาน"><option value="">ทุกประเภทงาน</option>${[...JOB_TYPES, ...LEGACY_JOB_TYPES].map((t) => opt(t.name, t.name, jf.type)).join("")}</select>
+      <select id="fstatus" aria-label="สถานะงาน"><option value="">ทุกสถานะ</option>${Object.entries(STATUSES).map(([k, s]) => opt(k, statusText(s), jf.status)).join("")}</select>
+      <input id="fmonth" type="month" aria-label="เดือน" value="${esc(jf.month)}" title="กรองตามเดือน">
+      <select id="fmiss" aria-label="ความครบถ้วนของข้อมูล" ${can.edit() ? "" : "hidden"} title="ค้นหางานที่ยังกรอกข้อมูลไม่ครบ"><option value="">ตรวจความครบถ้วนของข้อมูล</option><option value="any" ${jf.miss === "any" ? "selected" : ""}>งานที่ข้อมูลไม่ครบ (เอกสาร/พนักงาน/ประเภท/จังหวัด)${missCount("any")}</option>${Object.entries(MISS).map(([k, v]) => opt(k, `ยังไม่มี${k === "report" ? " " : ""}${v}${missCount(k)}`, jf.miss)).join("")}</select>
       ${state.user.employeeId ? `<label class="chk"><input type="checkbox" id="fmine" ${jf.mine ? "checked" : ""}> งานของฉัน</label>` : "<span></span>"}
       </div></details>
     </div>
@@ -572,10 +709,10 @@ function filteredJobs() {
     })
     .sort((a, b) => b.startDate.localeCompare(a.startDate) || a.title.localeCompare(b.title));
 }
-function jobCard(j) {
+function jobCard(j, noSel) {
   const n = (j.employeeIds || []).length, id = esc(j.id), tr = tripInfo(j);
   // ปุ่ม แชร์/แก้ไข/ลบ เห็นเฉพาะผู้ดูแลระบบและหัวหน้างาน · ปุ่มคัดลอกเห็นเฉพาะผู้ดูแลระบบ (จอใหญ่ = ปุ่มไอคอน · มือถือ = ปุ่ม ⋯ เปิดเมนู)
-  const sel = jf.selMode && can.admin();
+  const sel = !noSel && jf.selMode && can.admin();
   const acts = sel ? `<div class="sel-wrap"><span class="sel-mark" aria-hidden="true">${ICON.check}</span></div>` : can.edit() ? `<div class="jc-actions">
       <a class="ia share-line" href="${esc(lineShareUrl(j))}" target="_blank" rel="noopener" title="แชร์ไป LINE" aria-label="แชร์ไป LINE">${ICON.share}<span class="lbl">แชร์ LINE</span></a>
       ${can.admin() ? `<button type="button" class="ia copy" data-jc="copy" data-id="${id}" title="คัดลอกไปวางใน LINE" aria-label="คัดลอกไปวางใน LINE">${ICON.copy}<span class="lbl">คัดลอก</span></button>` : ""}
@@ -596,7 +733,7 @@ function jobCard(j) {
     j.reportedAt && can.edit() ? `<span>✓ มี Report</span>` : "",
   ].filter(Boolean).join("");
   if (waitingTeam(j)) warn.splice(warn.indexOf(MISS.staff), warn.includes(MISS.staff) ? 1 : 0);
-  return `<div class="job-item ${phase}${sel ? " selecting" : ""}${sel && jf.sel.has(j.id) ? " picked" : ""}" data-id="${id}" style="--c:${typeColor(j.jobType)}">${phase ? `<div class="ph-band">${phase === "ph-done" ? "เสร็จแล้ว" : "กำลังทำงานอยู่"}</div>` : ""}<a class="job-card ${esc(j.status)}" href="#/job/${id}">
+  return `<div class="job-item ${phase}${sel ? " selecting" : ""}${sel && jf.sel.has(j.id) ? " picked" : ""}" data-id="${id}"${sel ? ` role="checkbox" tabindex="0" aria-checked="${jf.sel.has(j.id)}" aria-label="${esc(j.title)}"` : ""} style="--c:${typeColor(j.jobType)}">${phase ? `<div class="ph-band">${phase === "ph-done" ? "เสร็จแล้ว" : "กำลังทำงานอยู่"}</div>` : ""}<a class="job-card ${esc(j.status)}" href="#/job/${id}">
     <div class="jc-top"><span class="jc-date">${j.workDates?.length ? esc(datesLabel(j)) : fmtRange(j.startDate, j.endDate)}${j.departTime ? ` · นัด ${esc(j.departTime)} น.` : ""}</span><span class="jc-pills">${pills}</span></div>
     <div class="jc-title"><span>${esc(j.title)}</span></div>
     ${j.detail ? `<div class="jc-detail">${esc(j.detail)}</div>` : ""}
@@ -606,7 +743,7 @@ function jobCard(j) {
   </a>${acts}</div>`;
 }
 // เมนูงาน (มือถือ): แชร์ / คัดลอก (แอดมิน) / แก้ไข / ลบ
-function openJobMenu(j, btn) {
+function openJobMenu(j, btn, done) {
   const c = openModal(`<h2 style="margin-top:0">${esc(j.title)}</h2><p class="muted small">${esc(fmtRange(j.startDate, j.endDate))}</p>
     <div class="sheet-acts">
       <a class="btn big share-line" data-m="share" href="${esc(lineShareUrl(j))}" target="_blank" rel="noopener">${ICON.share}แชร์ไป LINE</a>
@@ -618,7 +755,7 @@ function openJobMenu(j, btn) {
   $("[data-x]", c).onclick = closeModal;
   $("[data-m=share]", c).onclick = () => setTimeout(closeModal, 0);   // รอให้เบราว์เซอร์เปิดลิงก์ก่อนค่อยปิดเมนู
   $("[data-m=copy]", c)?.addEventListener("click", () => { closeModal(); copyJobText(j); });
-  $("[data-m=del]", c).onclick = async () => { closeModal(); if (await deleteJob(j, btn)) renderJobList(); };
+  $("[data-m=del]", c).onclick = async () => { closeModal(); if (await deleteJob(j, btn)) done(); };
 }function renderOldNote() {
   const el = $("#oldNote"); if (!el) return;
   el.innerHTML = state.fullJobs ? "" : fullPromise
@@ -700,32 +837,43 @@ async function applyBulkEdit(jobs, patch) {
   jf.page = Math.min(jf.page, pages);
   const slice = list.slice((jf.page - 1) * per, jf.page * per);
   $("#jobList").innerHTML = list.length
-    ? `<p class="muted small">พบ ${list.length} งาน <span class="ph-legend"><i class="ph-dot done"></i>เสร็จแล้ว <i class="ph-dot now"></i>กำลังทำงานอยู่</span></p><div class="cards">${slice.map(jobCard).join("")}</div>
-       ${pages > 1 ? `<div class="pager">${Array.from({ length: pages }, (_, i) => `<button class="btn sm ${i + 1 === jf.page ? "current" : ""}" data-p="${i + 1}">${i + 1}</button>`).join("")}</div>` : ""}`
+    ? `<p class="muted small">พบ ${list.length} งาน <span class="ph-legend"><i class="ph-dot done"></i>เสร็จแล้ว <i class="ph-dot now"></i>กำลังทำงานอยู่</span></p><div class="cards">${slice.map((j) => jobCard(j)).join("")}</div>
+       ${pages > 1 ? `${pagerHtml(jf.page, pages)}` : ""}`
     : `<div class="panel empty">ไม่พบงานตามเงื่อนไข</div>`;
-  $$("[data-p]").forEach((b) => (b.onclick = () => { jf.page = +b.dataset.p; renderJobList(); window.scrollTo(0, 0); }));
+  $$(".pager [data-p]", $("#jobList")).forEach((b) => (b.onclick = () => { jf.page = +b.dataset.p; renderJobList(); window.scrollTo(0, 0); }));
   renderSelBar(list);
-  $$(".job-item.selecting", $("#jobList")).forEach((el) => (el.onclick = (e) => {
+  $$(".job-item.selecting", $("#jobList")).forEach((el) => (el.onclick = el.onkeydown = (e) => {
+    if (e.type === "keydown" && ![" ", "Enter"].includes(e.key)) return;
     e.preventDefault();
     const id = el.dataset.id;
     if (jf.sel.has(id)) jf.sel.delete(id); else jf.sel.add(id);
-    el.classList.toggle("picked", jf.sel.has(id));
+    el.classList.toggle("picked", jf.sel.has(id)); el.setAttribute("aria-checked", jf.sel.has(id));
     renderSelBar(filteredJobs());
   }));
-  $$("[data-jc]", $("#jobList")).forEach((b) => (b.onclick = async () => {
+  bindJobCards($("#jobList"), renderJobList);
+}
+// เลขหน้าแบบย่อ: แรก … ใกล้เคียง … สุดท้าย
+function pagerHtml(cur, n) {
+  const nums = [...new Set([1, cur - 1, cur, cur + 1, n])].filter((x) => x >= 1 && x <= n).sort((a, b) => a - b);
+  const btn = (p, label, attr = "") => `<button type="button" class="btn ${p === cur && !attr ? "current" : ""}" data-p="${p}" ${p === cur && !attr ? 'aria-current="page"' : ""} ${attr}>${label}</button>`;
+  return `<nav class="pager" aria-label="เลขหน้า">${btn(cur - 1, "‹", `aria-label="หน้าก่อน" ${cur === 1 ? "disabled" : ""}`)}${nums.map((x, i) => (i && x - nums[i - 1] > 1 ? `<span class="muted">…</span>` : "") + btn(x, x)).join("")}${btn(cur + 1, "›", `aria-label="หน้าถัดไป" ${cur === n ? "disabled" : ""}`)}</nav>`;
+}
+// ปุ่มบนการ์ดงาน (คัดลอก / ลบ / ⋯) — ทุกหน้าที่ใช้ jobCard ต้องเรียก · done() = วาดรายการใหม่หลังลบ
+function bindJobCards(root, done) {
+  $$("[data-jc]", root).forEach((b) => (b.onclick = async () => {
     const j = findJob(b.dataset.id);
     if (!j) return;
     if (!can.edit()) return;
-    if (b.dataset.jc === "more") openJobMenu(j, b);
+    if (b.dataset.jc === "more") openJobMenu(j, b, done);
     else if (b.dataset.jc === "copy") copyJobText(j);
-    else if (await deleteJob(j, b)) renderJobList();
+    else if (await deleteJob(j, b)) done();
   }));
 }
 
 /* ================================================================ รายงานงาน → PDF / Excel (แอดมิน + หัวหน้างาน) */
 const RPT_ORG = "บ.วีเอส เคม", RPT_TITLE = "รายงานสรุปการปฏิบัติงานภาคสนาม";
 const TH_M_FULL = ["มกราคม", "กุมภาพันธ์", "มีนาคม", "เมษายน", "พฤษภาคม", "มิถุนายน", "กรกฎาคม", "สิงหาคม", "กันยายน", "ตุลาคม", "พฤศจิกายน", "ธันวาคม"];
-const rx = { type: "", mode: "all", m1: "", m2: "", y1: "", y2: "", status: "", emp: "" };
+const rx = { type: "", mode: "month", m1: "", m2: "", y1: "", y2: "", status: "", emp: "" };
 const fmtFull = (iso) => { if (!iso) return "-"; const [y, m, d] = iso.slice(0, 10).split("-").map(Number); return `${d} ${TH_M[m - 1]} ${y + 543}`; };
 const rangeFull = (s, e) => (!e || s === e ? fmtFull(s) : `${fmtFull(s)} – ${fmtFull(e)}`);
 const monthFull = (ym) => { const [y, m] = ym.split("-").map(Number); return `${TH_M_FULL[m - 1]} ${y + 543}`; };
@@ -760,15 +908,9 @@ function rxCrit() {
     ["พนักงาน", rx.emp ? empName(rx.emp) : "ทุกคน"],
   ];
 }
-// จำนวนวัน/คืนของงานเฉพาะที่อยู่ในช่วงรายงาน (งานข้ามเดือน/ปีนับแยกตามช่วง ไม่นับซ้ำ) · คืนหนึ่งนับเป็นของวันที่เริ่มคืนนั้น
-function rxCount(j, { from, to }) {
-  const all = jobDates(j), set = new Set(all), tr = tripInfo(j), days = from ? all.filter((d) => d >= from && d <= to) : all;
-  const nights = tr.kind === "night" ? days.filter((d) => set.has(addDays(d, 1))).length : 0, part = days.length < all.length;
-  return { days: days.length, nights, note: part ? ` (นับในช่วงนี้ ${days.length} จาก ${all.length} วัน)` : "", trip: part && tr.kind === "night" ? `ค้างคืน ${nights} คืน (ในช่วงนี้)` : tr.label };
-}
 function rxRows(list) {
   const range = rxRange();
-  return list.map((j) => ({ j, c: rxCount(j, range) })).map(({ j, c }, i) => ({
+  return list.map((j) => ({ j, c: countInRange(j, range) })).map(({ j, c }, i) => ({
     no: i + 1, date: rangeFull(j.startDate, j.endDate) + (j.workDates?.length ? ` (เข้างาน ${datesLabel(j)})` : "") + c.note, days: c.days, trip: c.trip, nights: c.nights, title: j.title || "-", type: j.jobType || "-",
     province: j.province || "-", docNo: j.docNo || "-", staff: (j.employeeIds || []).map(empName).join(", ") || "-",
     status: STATUSES[j.status || "planned"]?.label || "-", detail: [j.detail || "", ...planDays(j).map((d) => `${fmtDate(d.date)}: ${d.text || "-"}`), ...planDays(j, j.dayReport || []).map((d) => `ทำจริง ${fmtDate(d.date)}: ${d.text || "-"}`)].filter(Boolean).join("\n"),
@@ -781,9 +923,10 @@ function rxSummary(rows) {
 }
 const RX_COLS = [["no", "ลำดับ"], ["date", "วันที่ปฏิบัติงาน"], ["days", "จำนวนวัน"], ["trip", "การเดินทาง"], ["title", "ชื่องาน / ลูกค้า"], ["type", "ประเภทงาน"], ["province", "จังหวัด"], ["docNo", "เลขที่เอกสาร"], ["staff", "ผู้ปฏิบัติงาน"], ["status", "สถานะ"], ["detail", "รายละเอียดงาน"]];
 const rxStamp = () => { const d = new Date(); return `${fmtFull(isoOf(d))} เวลา ${pad(d.getHours())}:${pad(d.getMinutes())} น.`; };
-function rxDoc(list) {
+const RX_PREVIEW = 200;   // ตัวอย่างบนจอแสดงไม่เกินนี้ (ไฟล์ Excel/PDF ได้ครบทุกแถว)
+function rxDoc(list, limit = Infinity) {
   const rows = rxRows(list), sum = rxSummary(rows), totalDays = rows.reduce((s, r) => s + r.days, 0);
-  return `<article class="rpt-doc">
+  return `<article class="rpt-doc" tabindex="0" aria-label="ตัวอย่างรายงาน">
     <header class="rpt-head"><div class="rpt-org">${esc(RPT_ORG)}</div><h2>${esc(RPT_TITLE)}</h2></header>
     <table class="rpt-crit">${rxCrit().map(([k, v]) => `<tr><th>${esc(k)}</th><td>${esc(v)}</td></tr>`).join("")}<tr><th>จำนวนงานทั้งสิ้น</th><td><b>${rows.length}</b> งาน (รวม ${totalDays} วันทำงาน · ค้างคืนรวม ${rows.reduce((s, r) => s + r.nights, 0)} คืน)</td></tr></table>
     ${rows.length ? `<h3>สรุปตามประเภทงาน</h3>
@@ -792,7 +935,7 @@ function rxDoc(list) {
       <tr class="tot"><td>รวมทั้งสิ้น</td><td class="c">${rows.length}</td><td class="c">${totalDays}</td></tr></tbody></table>
     <h3>รายละเอียดงาน</h3>
     <table class="rpt-tbl rpt-list"><thead><tr>${RX_COLS.map(([k, t]) => `<th class="${k === "no" || k === "days" ? "c" : ""}">${t}</th>`).join("")}</tr></thead><tbody>
-      ${rows.map((r) => `<tr>${RX_COLS.map(([k]) => `<td class="${k === "no" || k === "days" ? "c" : ""}">${esc(r[k])}</td>`).join("")}</tr>`).join("")}</tbody></table>`
+      ${rows.slice(0, limit).map((r) => `<tr>${RX_COLS.map(([k]) => `<td class="${k === "no" || k === "days" ? "c" : ""}">${esc(r[k])}</td>`).join("")}</tr>`).join("")}</tbody></table>${rows.length > limit ? `<p class="no-print muted small">แสดงตัวอย่าง ${limit} จาก ${rows.length} งาน · ไฟล์ Excel และ PDF จะได้ครบทุกงาน</p>` : ""}`
       : `<p class="rpt-empty">ไม่พบงานตามเงื่อนไขที่เลือก</p>`}
     <footer class="rpt-foot">ออกรายงานเมื่อ ${esc(rxStamp())} · ผู้ออกรายงาน: ${esc(state.user.name)}<br>เอกสารนี้จัดทำจากระบบ MTVSCHEM SCH</footer>
   </article>`;
@@ -885,7 +1028,7 @@ async function viewMap() {
   mapF.from ||= `${today().slice(0, 4)}-01-01`;
   if (!mapData) {
     view.innerHTML = `<div class="panel empty">กำลังโหลดแผนที่…</div>`;
-    try { mapData = await import("./mapdata.js"); } catch (e) { view.innerHTML = `<div class="panel empty">โหลดแผนที่ไม่สำเร็จ <a href="#/jobs">กลับ</a></div>`; return; }
+    try { mapData = await import("./mapdata.js?v=2"); } catch (e) { view.innerHTML = `<div class="panel empty">โหลดแผนที่ไม่สำเร็จ <a href="#/jobs">กลับ</a></div>`; return; }
     if (location.hash !== "#/map") return;
   }
   const types = [...JOB_TYPES, ...LEGACY_JOB_TYPES].filter((t) => t.name !== "วันหยุด");
@@ -976,7 +1119,10 @@ function viewExport() {
       <p class="muted small" id="rxHint">กด "บันทึกเป็น PDF" แล้วเลือกปลายทางเป็น "บันทึกเป็น PDF" (Save as PDF) ในหน้าต่างพิมพ์ — ระบบตั้งกระดาษ A4 แนวนอนให้แล้ว · รายงานนี้รวมทุกประเภทงาน แม้ประเภทที่ซ่อนจากข้อมูลรวม</p>
     </section>
     <div id="rxOut"></div>`;
-  const draw = () => { $("#rxOut").innerHTML = rxDoc(rxJobs()); };
+  const draw = () => { $("#rxOut").innerHTML = rxDoc(rxJobs(), RX_PREVIEW); };
+  // พิมพ์/บันทึก PDF ต้องได้ครบทุกแถว
+  window.onbeforeprint = () => { if ($("#rxOut")) $("#rxOut").innerHTML = rxDoc(rxJobs()); };
+  window.onafterprint = () => { if ($("#rxOut")) draw(); };
   const sync = () => {
     $$(".rx-m").forEach((e) => (e.hidden = rx.mode !== "month")); $$(".rx-y").forEach((e) => (e.hidden = rx.mode !== "year"));
     $("#rxMode").value = rx.mode; $("#rxM1").value = rx.m1; $("#rxM2").value = rx.m2; $("#rxY1").value = rx.y1; $("#rxY2").value = rx.y2;
@@ -1001,6 +1147,7 @@ function viewExport() {
   $("#rxEmp").onchange = (e) => { rx.emp = e.target.value; draw(); };
   $$("[data-q]").forEach((b) => (b.onclick = () => { if (b.dataset.q === "month") { rx.m1 = rx.m2 = nowM; } if (b.dataset.q === "year") { rx.y1 = rx.y2 = String(thisY); } setMode(b.dataset.q === "all" ? "all" : b.dataset.q); }));
   $("#rxPdf").onclick = () => {
+    $("#rxOut").innerHTML = rxDoc(rxJobs());
     const old = document.title; document.title = `รายงานงาน_${isoOf(new Date())}`;
     const back = () => { document.title = old; window.removeEventListener("afterprint", back); };
     window.addEventListener("afterprint", back); setTimeout(back, 60000);
@@ -1014,20 +1161,11 @@ function viewExport() {
     a.download = `รายงานงาน_${isoOf(new Date())}.xlsx`; document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 10000);
     toast("ดาวน์โหลดไฟล์ Excel แล้ว");
-  });
+  }, { wait: "กำลังสร้างไฟล์…", fail: "สร้างไฟล์ไม่สำเร็จ" });
   draw();
 }
-function loadExcelJs() {
-  if (window.ExcelJS) return Promise.resolve();
-  return new Promise((res, rej) => {
-    const s = document.createElement("script");
-    s.src = "https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js";
-    s.onload = res; s.onerror = () => rej(new Error("โหลดตัวสร้างไฟล์ Excel ไม่ได้ ตรวจสอบอินเทอร์เน็ต"));
-    document.head.appendChild(s);
-  });
-}
 async function rxWorkbook(list) {
-  await loadExcelJs();
+  await loadLib("excel");
   const rows = rxRows(list), sum = rxSummary(rows), totalDays = rows.reduce((s, r) => s + r.days, 0);
   const wb = new window.ExcelJS.Workbook();
   wb.creator = state.user.name; wb.created = new Date(); wb.title = RPT_TITLE;
@@ -1082,14 +1220,36 @@ async function rxWorkbook(list) {
 /* ================================================================ 2) แผนงาน (ปฏิทิน) */
 function viewCalendar() {
   view.innerHTML = `
-    <div class="page-head"><h1>รายละเอียดการทำงาน</h1>${can.edit() ? `<a class="btn primary" href="#/job/new">+ เพิ่มงาน</a>` : ""}</div>
-    <div class="legend">${JOB_TYPES.map((t) => `<span><i style="background:${t.color}"></i>${esc(t.name)}</span>`).join("")}</div>
+    <div class="page-head"><h1>แผนงาน</h1>${can.edit() ? `<a class="btn primary" href="#/job/new">+ เพิ่มงาน</a>` : ""}</div>
+    <div class="legend">${JOB_TYPES.map((t) => `<span><i style="background:${eventInk(t.color).bg}"></i>${esc(t.name)}</span>`).join("")}</div>
     <div id="teamBox"></div>
     <div class="panel cal-panel"><div id="cal"></div></div>`;
   drawTeamBox();
-  if (!window.FullCalendar) { $("#cal").innerHTML = `<div class="empty">โหลดปฏิทินไม่ได้ (ตรวจสอบอินเทอร์เน็ต)</div>`; return; }
+  const el = $("#cal");
+  if (!fcReady) {
+    el.innerHTML = `<div class="empty">กำลังโหลดปฏิทิน…</div>`;
+    needCalendar().then(() => { if (el.isConnected) { el.innerHTML = ""; drawCalendar(el); } })
+      .catch(() => { if (!el.isConnected) return; el.innerHTML = `<div class="empty"><p>โหลดปฏิทินไม่ได้ (ตรวจสอบอินเทอร์เน็ต)</p><button type="button" class="btn primary">ลองใหม่</button></div>`; $("button", el).onclick = () => route({ keep: true }); });
+    return;
+  }
+  drawCalendar(el);
+}
+// สีแถบงานบนปฏิทิน: สีอ่อนมากใช้ตัวหนังสือเข้ม · สีกลาง ๆ ทำให้เข้มขึ้นจนตัวหนังสือขาวอ่านออก (4.5:1)
+const inkCache = {};
+function eventInk(hex) {
+  if (inkCache[hex]) return inkCache[hex];
+  let rgb = /^#[0-9a-f]{6}$/i.test(hex) ? [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)) : [71, 85, 105];
+  const lum = (c) => c.map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }).reduce((s, v, i) => s + v * [0.2126, 0.7152, 0.0722][i], 0);
+  if (lum(rgb) > 0.45) return (inkCache[hex] = { bg: hex, fg: "#111827" });
+  while (1.05 / (lum(rgb) + 0.05) < 4.6) rgb = rgb.map((v) => Math.floor(v * 0.96));
+  return (inkCache[hex] = { bg: `rgb(${rgb.join(",")})`, fg: "#ffffff" });
+}
+const eventColors = (type) => { const { bg, fg } = eventInk(typeColor(type)); return { backgroundColor: bg, borderColor: bg, textColor: fg }; };
+// ไอคอนลูกศรของ FullCalendar เป็นภาพประกอบ (ปุ่มมีชื่ออยู่แล้ว)
+const hideFcIcons = (root) => $$(".fc-icon", root).forEach((i) => { i.removeAttribute("role"); i.setAttribute("aria-hidden", "true"); });
+function drawCalendar(el) {
   const mobile = innerWidth < 700;
-  calendar = new FullCalendar.Calendar($("#cal"), {
+  calendar = new FullCalendar.Calendar(el, {
     initialView: "dayGridMonth",
     initialDate: calDate || undefined,
     // เลื่อนดูเดือนที่เก่ากว่า 1 ปี → โหลดงานเก่าเพิ่มแล้ววาดใหม่
@@ -1102,16 +1262,15 @@ function viewCalendar() {
     dayHeaderFormat: { weekday: "short" },
     buttonText: { today: "วันนี้", month: "เดือน", list: "รายการ" },
     events: state.jobs.flatMap((j) => {
-      const c = typeColor(j.jobType);
       const prefix = j.status === "cancelled" ? "[ยกเลิก] " : j.status === "postponed" ? "[เลื่อน] " : "";
       return jobEvents(j, {
         id: j.id, title: prefix + tTitle(j), allDay: true,
-        backgroundColor: c, borderColor: c, classNames: ["ev-" + (j.status || "planned")],
+        ...eventColors(j.jobType), classNames: ["ev-" + (j.status || "planned")],
       });
     }),
     eventClick: (info) => { info.jsEvent.preventDefault(); location.hash = "#/job/" + info.event.id; },
   });
-  calendar.render();
+  calendar.render(); hideFcIcons(el);
 }
 
 /* ================================================================ งาน: รายละเอียด */
@@ -1158,7 +1317,7 @@ function viewJobDetail(id) {
           <div><dt>สรุปจำนวนคน</dt><dd>${esc(j.actualHeadcount ?? "-")} คน</dd></div>
           <div><dt>เวลาเริ่มงาน</dt><dd>${esc(fmtDateTime(j.workStart))}</dd></div>
           <div><dt>เวลาจบงาน</dt><dd>${esc(fmtDateTime(j.workEnd))}</dd></div>
-          ${can.edit() ? `<div><dt>ต้นทุนงานที่ประเมินไว้</dt><dd>${money(j.estCost)}</dd></div>` : ""}
+          ${can.edit() ? `<div><dt>ต้นทุนงานที่ประเมินไว้</dt><dd id="costVal">…</dd></div>` : ""}
           <div><dt>บันทึกโดย</dt><dd>${esc(j.reportedBy) || "-"}<br><span class="muted small">${fmtStamp(j.reportedAt)}</span></dd></div>
         </dl>
         ${planDays(j, j.dayReport || []).length ? `<h3>บันทึกงานรายวัน <span class="muted small">(${j.dayReportSrc === "plan" ? "อ้างอิงจากแผนก่อนไปทำงาน" : "ลงบันทึกเอง"})</span></h3>${dayList(planDays(j, j.dayReport))}` : ""}
@@ -1187,6 +1346,7 @@ function viewJobDetail(id) {
     </section>`;
   if (!can.edit()) $$("section.panel[hidden]", view).forEach((s) => s.remove());   // ไม่ใส่ข้อมูล Report ไว้ในหน้าของช่าง
   if (hasGps && $("#map")) showMap($("#map"), j.gpsLat, j.gpsLng, j.title);
+  if ($("#costVal")) { const cv = $("#costVal"); getCost(j).then((v) => (cv.textContent = money(v))).catch(() => (cv.textContent = "โหลดไม่ได้ (ไม่มีสัญญาณ)")); }
   bindGallery(j);
   bindTransferPanel(j);
   $("#trBtn")?.addEventListener("click", () => openTransfer(j));
@@ -1201,11 +1361,12 @@ async function deleteJob(j, btn) {
   if (!(await confirmBox(`“${j.title}”\n${fmtRange(j.startDate, j.endDate)}`, "ลบงานนี้", { danger: true, title: "ยืนยันที่จะลบงานนี้?" }))) return false;
   const ok = await busy(btn, async () => {
     await api.remove("jobs", j.id);
+    if (state.privOk) api.remove("jobCosts", j.id).catch((e) => console.warn("jobCosts", e));
     audit("delete", j.id, j.title, [{ f: "startDate", a: fmtRange(j.startDate, j.endDate), b: "ลบแล้ว" }]);
     state.jobs = state.jobs.filter((x) => x.id !== j.id);
     return true;
-  });
-  if (ok) toast("ลบงานแล้ว");
+  }, { fail: "ลบไม่สำเร็จ" });
+  if (ok) savedToast("ลบงานแล้ว");
   return !!ok;
 }
 // ลิงก์แชร์ของ LINE: เปิดแอปให้เลือกเพื่อน/กลุ่ม พร้อมข้อความประกาศงาน (ใช้บนมือถือ · LINE บนคอมไม่รองรับ)
@@ -1270,7 +1431,7 @@ function jobLineText(j) {
     sep,
     `🏭มีงานที่ : ${j.title}`,
     `📄หมายเลขงาน : ${(j.docNo || "").trim()}`,
-    "📄รายระเอียดงาน",
+    "📄รายละเอียดงาน",
     detail,
     ...(planDays(j).length ? ["🗓แผนงานรายวัน", ...teamLines(j).map((x) => "👥" + x.text), ...(j.scheduleNote ? ["📝หมายเหตุ : " + j.scheduleNote] : []), ...planDays(j).filter((d) => d.text).map((d) => `▫️${dmy(d.date)}\n${d.text.split("\n").map((l) => "   " + l.trim()).join("\n")}`)] : []),
     sep,
@@ -1283,7 +1444,6 @@ function jobLineText(j) {
 }
 /* ================================================================ 3) กรอกแผนงาน (สร้าง/แก้ไข) — ออกแบบให้ใช้บนมือถือ */
 let dupSource = null;
-const DRAFT_KEY = "mtvschem_job_draft";
 const shortName = (n) => String(n || "").replace(/^(นางสาว|นาย|นาง)\s*/, "");
 const TH_DOW = ["อา.", "จ.", "อ.", "พ.", "พฤ.", "ศ.", "ส."];
 const dowDate = (iso) => `${TH_DOW[parseIso(iso).getDay()]} ${fmtDate(iso)}`;
@@ -1304,7 +1464,7 @@ function recentJobsByTitle(excludeId) {
 //   mode "single" = เลือกวันเดียว (ใช้ในหน้าต่างอื่น เช่น โอนคน) — กำหนดช่วงที่เลือกได้ด้วย min / max
 // onPick(s, e) ถูกเรียกหลังปิดหน้าต่าง · onCancel ถูกเรียกเมื่อกดยกเลิก (ให้หน้าต่างที่เปิดมาแสดงกลับ)
 function openDatePicker({ mode = "start", start, end, min, max, title, excludeId, onPick, onCancel }) {
-  if (!window.FullCalendar) return toast("โหลดปฏิทินไม่ได้ (ตรวจสอบอินเทอร์เน็ต)", "error");
+  if (!fcReady) { const again = arguments[0]; return void needCalendar().then(() => openDatePicker(again)).catch(() => { toast("โหลดปฏิทินไม่ได้ (ตรวจสอบอินเทอร์เน็ต)", "error"); if (onCancel) onCancel(); }); }
   const sel = { s: start || "", e: end || start || "" };
   let focus = (mode === "end" ? sel.e || sel.s : sel.s) || today();
   if (min && focus < min) focus = min;
@@ -1335,7 +1495,7 @@ function openDatePicker({ mode = "start", start, end, min, max, title, excludeId
       ...others().flatMap((j) => jobEvents(j, {
         title: (j.status === "cancelled" ? "[ยกเลิก] " : j.status === "postponed" ? "[เลื่อน] " : "") + tTitle(j),
         allDay: true,
-        backgroundColor: typeColor(j.jobType), borderColor: typeColor(j.jobType),
+        ...eventColors(j.jobType),
         classNames: ["ev-" + (j.status || "planned")],
       })),
       ...(sel.s ? [{ start: sel.s, end: addDays(sel.e || sel.s, 1), allDay: true, display: "background", backgroundColor: "#1f3a5f", classNames: ["pick-sel"] }] : []),
@@ -1347,7 +1507,7 @@ function openDatePicker({ mode = "start", start, end, min, max, title, excludeId
       return done(d, sel.e && sel.e >= d ? sel.e : d);
     },
   });
-  pickCal.render();
+  pickCal.render(); hideFcIcons(c);
 
   $("[data-x]", c).onclick = () => { closeModal(); if (onCancel) onCancel(); };
   $("#pickSame", c)?.addEventListener("click", () => done(sel.s, sel.s));
@@ -1358,7 +1518,7 @@ function viewJobForm(id) {
   const j = id ? findJob(id) : null;
   if (id && !j) return notFound();
   const fromDup = !id && dupSource;
-  const src = j || (dupSource ? { ...dupSource, startDate: "", endDate: "", status: "planned", statusReason: "" } : {});
+  const src = j || (dupSource ? { ...dupSource, docNo: "", startDate: "", endDate: "", status: "planned", statusReason: "" } : {});
   dupSource = null;
   const recent = recentJobsByTitle(id);
   const backHref = id ? "#/job/" + esc(id) : "#/jobs";
@@ -1369,13 +1529,10 @@ function viewJobForm(id) {
   view.innerHTML = `
     <a class="back" href="${backHref}">← กลับ</a>
     <div class="page-head"><h1>${id ? "แก้ไขแผนงาน" : "กรอกแผนงาน"}</h1></div>
-    <div id="draftBar" class="alert draft-bar" hidden>
-      <span>มีแผนงานที่กรอกค้างไว้</span>
-      <span class="actions"><button type="button" class="btn sm primary" id="useDraft">กรอกต่อ</button><button type="button" class="btn sm" id="dropDraft">ทิ้ง</button></span>
-    </div>
+    ${draftBarHtml}
     <form id="jobForm" class="jf" novalidate>
       ${sec(1, "ลูกค้า / ชื่องาน *", `
-        <input name="title" class="big" list="titleList" autocomplete="off" placeholder="พิมพ์ชื่อลูกค้า / ชื่องาน">
+        <input name="title" class="big" aria-label="ลูกค้า / ชื่องาน" aria-required="true" list="titleList" autocomplete="off" placeholder="พิมพ์ชื่อลูกค้า / ชื่องาน">
         <datalist id="titleList">${recent.map((r) => `<option value="${esc(r.title)}">`).join("")}</datalist>
         <div id="prevInfo" class="prev" hidden></div>
         <div class="jf-label">จังหวัด</div>
@@ -1403,7 +1560,7 @@ function viewJobForm(id) {
           </div>
         </div>
         <div class="jf-label">เวลานัดออกเดินทาง</div>
-        <input type="time" name="departTime">`, 'id="sec-date"')}
+        <input type="time" name="departTime" aria-label="เวลานัดออกเดินทาง">`, 'id="sec-date"')}
 
       ${sec(4, "พนักงาน", `
         <button type="button" class="datebtn" id="empBtn"><span id="empBtnLabel" class="placeholder">แตะเพื่อเลือกพนักงาน</span></button>
@@ -1413,7 +1570,7 @@ function viewJobForm(id) {
 
       ${sec(5, "รายละเอียดงาน", `
         <button type="button" class="datebtn" id="snipBtn"><span>เลือกจากรายการงานที่ทำบ่อย</span></button>
-        <textarea name="detail" rows="4" placeholder="พิมพ์รายละเอียดงาน หรือกดปุ่มด้านบนเพื่อเลือกจากรายการ"></textarea>
+        <textarea name="detail" aria-label="รายละเอียดงาน" rows="4" placeholder="พิมพ์รายละเอียดงาน หรือกดปุ่มด้านบนเพื่อเลือกจากรายการ"></textarea>
         <div id="dayPlan" class="day-form" hidden></div>`, 'id="sec-detail"')}
 
       <details class="panel jf-more" ${id && (src.docNo || (src.status && src.status !== "planned")) ? "open" : ""}>
@@ -1426,7 +1583,7 @@ function viewJobForm(id) {
         </div>
       </details>
 
-      <p id="formErr" class="form-error" hidden></p>
+      <p id="formErr" class="form-error" role="alert" hidden></p>
       <div class="savebar">
         <div class="savebar-sum" id="saveSum"></div>
         <button class="btn primary big" type="submit">${id ? "บันทึก" : "บันทึกแผนงาน"}</button>
@@ -1567,7 +1724,7 @@ function viewJobForm(id) {
   $("#provBtn").onclick = () => {
     const cur = f.province.value;
     const c = openModal(`<h2>เลือกจังหวัด</h2>
-      <input type="search" id="pSearch" placeholder="ค้นหาจังหวัด" autocomplete="off">
+      <input type="search" id="pSearch" aria-label="ค้นหาจังหวัด" placeholder="ค้นหาจังหวัด" autocomplete="off">
       <div class="type-list" style="margin-top:.5rem">
         <button type="button" class="type-opt ${cur ? "" : "on"}" data-p="">ไม่ระบุ</button>
         ${PROVINCES.map((p) => `<button type="button" class="type-opt ${p === cur ? "on" : ""}" data-p="${esc(p)}">${esc(p)}</button>`).join("")}
@@ -1615,7 +1772,7 @@ function viewJobForm(id) {
     const groups = [...TEAMS, ""].map((t) => [t, activeEmps().filter((x) => (t ? x.team === t : !TEAMS.includes(x.team)))]).filter(([, l]) => l.length);
     const c = openModal(`<h2>เลือกพนักงาน</h2>
       <div class="summary" style="margin-bottom:.6rem">${s ? `ช่วงงาน ${esc(fmtRange(s, e))} · ${formDates().length} วัน` : "ยังไม่ได้เลือกวันที่ จึงยังเช็คไม่ได้ว่าใครติดงาน"}</div>
-      <input type="search" id="mSearch" placeholder="ค้นหาชื่อพนักงาน" autocomplete="off">
+      <input type="search" id="mSearch" aria-label="ค้นหาชื่อพนักงาน" placeholder="ค้นหาชื่อพนักงาน" autocomplete="off">
       <div class="emp-pick">${groups.map(([team, list]) => `<div class="team-block" data-teamblock>
         <div class="team-row"><span class="team-name">${esc(team || "ไม่ระบุทีม")}</span><button type="button" class="btn-link" data-tg="${esc(team)}"></button></div>
         ${list.map((x) => `<label class="emp-row" data-name="${esc(x.name.toLowerCase())}" data-t="${esc(team)}">
@@ -1715,7 +1872,7 @@ function viewJobForm(id) {
     $("#reasonWrap").hidden = !["postponed", "cancelled"].includes(f.status.value);
     const t = f.title.value.trim();
     $("#saveSum").innerHTML = `<b>${esc(t || "ยังไม่ใส่ชื่องาน")}</b><br>${s ? `${fmtDate(s)} · ${n} วัน` : "ยังไม่เลือกวัน"} · ${emps.length} คน`;
-    $$(".jf-sec.invalid", f).forEach((x) => x.classList.remove("invalid"));
+    $$(".jf-sec.invalid", f).forEach((x) => { x.classList.remove("invalid"); $$("[aria-invalid]", x).forEach((y) => y.removeAttribute("aria-invalid")); });
     // กรอกครบแล้วให้หัวข้อเป็นสีเขียว
     drawPlan();
     const done = { "sec-title": !!t && !!f.province.value, "sec-type": !!jt, "sec-date": !!f.startDate.value && !!f.endDate.value && !!f.departTime.value, "sec-emp": emps.length > 0, "sec-detail": !!f.detail.value.trim() };
@@ -1725,28 +1882,30 @@ function viewJobForm(id) {
   f.addEventListener("input", refresh);
   f.addEventListener("change", refresh);
 
-  /* ---------- แบบร่าง (เฉพาะงานใหม่) กันข้อมูลหายถ้าปิดแอป/มีสายเข้า */
-  let draftTimer = null;
-  function saveDraft() {
-    if (id) return;
-    clearTimeout(draftTimer);
-    draftTimer = setTimeout(() => {
-      const d = collect();
-      if (d.title || d.employeeIds.length || d.detail || d.startDate) localStorage.setItem(DRAFT_KEY, JSON.stringify({ ...d, headTouched, savedAt: Date.now() }));
-    }, 400);
+  /* ---------- แบบร่าง กันข้อมูลหายถ้าปิดแอป/มีสายเข้า/แตะเมนูพลาด (ทั้งงานใหม่และงานที่แก้ไข) */
+  const key = draftKey("job", id);
+  if (!id) try { const old = localStorage.getItem("mtvschem_job_draft"); if (old) { if (!localStorage.getItem(key)) localStorage.setItem(key, old); localStorage.removeItem("mtvschem_job_draft"); } } catch { /* ที่เก็บร่างแบบเดิม (ไม่แยกผู้ใช้) */ }
+  const opened = id ? structuredClone(j) : null;   // ข้อมูลตอนเปิดฟอร์ม ใช้ตรวจว่ามีคนอื่นแก้ระหว่างนี้หรือไม่
+  let orig = null;                                 // ค่าในฟอร์มตอนเปิด ใช้หาว่าผู้ใช้แก้ช่องไหน
+  const draft0 = fromDup ? null : readDraft(key);
+  const saver = draftSaver(key, () => {
+    const d = collect();
+    if (!id) return d.title || d.employeeIds.length || d.detail || d.startDate ? { ...d, headTouched } : null;
+    return orig && changedKeys(orig, d).length ? { v: pickKeys(d, withGroups(changedKeys(orig, d))), at: opened.updatedAt || "" } : null;
+  });
+  function saveDraft() { if (!id || orig) saver.later(); }
+  // ช่องที่ต้องไปด้วยกัน: แก้ช่องหนึ่งต้องบันทึกทั้งกลุ่ม ไม่งั้นข้อมูลขัดกัน
+  function withGroups(keys) {
+    const out = new Set(keys);
+    [["startDate", "endDate", "workDates", "dayPlan", "tripMode"], ["status", "statusReason"], ["employeeIds", "headcount"], ["leadUid", "leadName"]].forEach((g) => { if (g.some((k) => out.has(k))) g.forEach((k) => out.add(k)); });
+    return [...out];
   }
-  const clearDraft = () => { clearTimeout(draftTimer); localStorage.removeItem(DRAFT_KEY); };
-  if (!id && !fromDup) {
-    let draft = null;
-    try { draft = JSON.parse(localStorage.getItem(DRAFT_KEY)); } catch { /* ignore */ }
-    if (draft && Date.now() - (draft.savedAt || 0) < 7 * 864e5) {
-      $("#draftBar").hidden = false;
-      $("#draftBar span").textContent = `มีแผนงานที่กรอกค้างไว้: ${draft.title || "(ยังไม่ใส่ชื่อ)"}`;
-      $("#useDraft").onclick = () => { fill(draft); headTouched = !!draft.headTouched; $("#draftBar").hidden = true; refresh(); };
-      $("#dropDraft").onclick = () => { clearDraft(); $("#draftBar").hidden = true; };
-    }
+  if (draft0) {
+    if (id) showDraftBar(`มีการแก้ไขที่ยังไม่ได้บันทึก (${fmtStamp(new Date(draft0.savedAt).toISOString())})`, () => { fill({ ...src, ...draft0.v }); headTouched = true; refresh(); }, saver.drop);
+    else showDraftBar(`มีแผนงานที่กรอกค้างไว้: ${draft0.title || "(ยังไม่ใส่ชื่อ)"}`, () => { fill(draft0); headTouched = !!draft0.headTouched; refresh(); }, saver.drop);
   }
   refresh();
+  orig = collect();
 
   /* ---------- บันทึก */
   f.addEventListener("submit", async (ev) => {
@@ -1756,7 +1915,11 @@ function viewJobForm(id) {
     const fail = (msg, secId) => {
       errP.textContent = msg; errP.hidden = false;
       const s = secId && $("#" + secId);
-      if (s) { s.classList.add("invalid"); s.scrollIntoView({ behavior: "smooth", block: "center" }); }
+      if (s) {
+        s.classList.add("invalid"); s.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "center" });
+        const ctl = $("input:not([type=hidden]):not([type=radio]), button", s);
+        if (ctl) { if (ctl.tagName === "INPUT") ctl.setAttribute("aria-invalid", "true"); ctl.focus({ preventScroll: true }); }
+      }
       toast(msg, "error");
     };
     if (!d.title) return fail("กรุณาใส่ชื่องาน / ลูกค้า", "sec-title");
@@ -1765,22 +1928,28 @@ function viewJobForm(id) {
     if (d.endDate < d.startDate) return fail("วันที่กลับต้องไม่ก่อนวันที่ไป", "sec-date");
     errP.hidden = true;
     const now = new Date().toISOString();
-    Object.assign(d, { updatedAt: now, updatedBy: state.user.name });
-    if (!id) Object.assign(d, { createdAt: now, createdBy: state.user.name });
+    // แก้ไขงาน: ส่งเฉพาะช่องที่เปลี่ยน คนอื่นแก้ช่องอื่นอยู่จะไม่ถูกทับ
+    const keys = id ? withGroups(changedKeys(orig, d)) : null;
+    if (id && !keys.length) { saver.clear(); toast("ไม่มีอะไรเปลี่ยนแปลง"); location.hash = "#/job/" + id; return; }
+    if (id && !(await okToWrite(id, opened, d, keys))) return;
+    const data = { ...(id ? pickKeys(d, keys) : d), updatedAt: now, updatedBy: state.user.name };
+    if (!id) Object.assign(data, { createdAt: now, createdBy: state.user.name });
     await busy($("button[type=submit]", f), async () => {
-      const newId = await saveJob(id, d);
+      const newId = await saveJob(id, data);
       if (can.admin() && d.leadUid && d.leadUid !== oldLead && !d.employeeIds.length) notifyLead(newId);
-      if (!id) clearDraft();
-      toast("บันทึกแผนงานแล้ว"); location.hash = "#/job/" + newId;
+      saver.clear();
+      savedToast("บันทึกแผนงานแล้ว"); location.hash = "#/job/" + newId;
     });
   });
 }
 
 /* ================================================================ ตารางแผนงาน (Schedule Plan) */
-function viewSchedule(id) {
-  const j = findJob(id);
-  if (!j) return notFound();
+function viewSchedule(id, dr) {
+  const job = findJob(id);
+  if (!job) return notFound();
   const edit = can.edit();
+  const j = dr ? { ...job, ...dr.v } : job;   // dr = ร่างที่กรอกค้างไว้
+  let opened = structuredClone(job);
   const rows = (j.schedule || []).map((r) => ({ t: r.t || "", note: r.note || "", s: r.s || 0, e: r.e || 0, ts: r.ts || "", te: r.te || "", team: r.team || "", k: r.k === "travel" ? "travel" : "work" }));
   const teams = Object.fromEntries(SCH_TEAMS.map((k) => [k, [...(j.scheduleTeams?.[k] || [])]]));
   const crew = (j.employeeIds || []).filter((eid) => findEmp(eid));
@@ -1790,12 +1959,12 @@ function viewSchedule(id) {
   let title = j.scheduleTitle ?? (j.detail || "").split("\n")[0];
   // ยังไม่มีตาราง แต่กรอกแผนรายวันไว้แล้ว → ตั้งต้นแถวจากแผนรายวันให้เลย
   let seeded = false;
-  if (edit && !rows.length) {
+  if (edit && !rows.length && !dr) {
     rows.push(...(j.dayPlan || []).slice(0, days).flatMap((t, d) => String(t || "").split("\n").map((x) => x.trim()).filter(Boolean)
       .map((x) => ({ t: x, note: "", s: d * 2, e: d * 2 + 1, ts: "", te: "", team: "", k: x.startsWith("เดินทาง") ? "travel" : "work" }))));
     seeded = rows.length > 0;
   }
-  let dirty = seeded;
+  let dirty = seeded || !!dr;
   let note = j.scheduleNote || "";
   const customer = [j.title, j.province ? "จ." + j.province : ""].filter(Boolean).join("  ");
   const dates = Array.from({ length: days }, (_, i) => (workDays[i] ? (j.workDates?.length ? TH_DOW[parseIso(workDays[i]).getDay()] + " " : "") + shortDay(workDays[i]) : ""));
@@ -1809,7 +1978,7 @@ function viewSchedule(id) {
   view.innerHTML = `
     <a class="back" href="#/job/${esc(id)}">← กลับ</a>
     <div class="page-head"><h1>ตารางแผนงาน</h1><div class="sub muted">${esc(customer)} · ${j.workDates?.length ? esc(datesLabel(j)) : fmtRange(j.startDate, j.endDate)}</div></div>
-    ${edit ? `<section class="panel form sch-form">
+    ${edit ? `${draftBarHtml}<section class="panel form sch-form">
       <label class="full">หัวเรื่องของตาราง<input id="schTitle" value="${esc(title)}" placeholder="เช่น งานล้าง Condenser ด้วย High Jet และทำสี"></label>
       <p class="full muted small">${seeded ? "ดึงจากแผนงานรายวันมาให้แล้ว ตรวจแล้วกดบันทึกตาราง · " : ""}บันทึกแล้วแผนงานรายวันจะอัปเดตตามตารางนี้</p>
       <details class="full sch-teams" ${SCH_TEAMS.some((k) => teams[k].length) ? "open" : ""}><summary>แบ่งทีม <span class="muted small">(ถ้าแยกกันทำคนละหน้าที่)</span></summary>
@@ -1822,7 +1991,7 @@ function viewSchedule(id) {
     </section>` : ""}
     <section class="panel">
       ${edit ? `<div class="sch-btns"><button type="button" class="btn big" id="schPdf">ดาวน์โหลด PDF</button><button type="button" class="btn big share-line" id="schShare">${ICON.share}แชร์ PDF</button><button type="button" class="btn big" id="schImg">แชร์เป็นรูป</button></div>` : ""}
-      <div class="sch-view" id="schView"></div>
+      <div class="sch-view" id="schView" tabindex="0" aria-label="ภาพตารางแผนงาน"></div>
     </section>`;
 
   let canvas = null;
@@ -1833,7 +2002,13 @@ function viewSchedule(id) {
     if (canvas) box.appendChild(canvas);
   };
   let timer = 0;
-  const later = () => { dirty = true; clearTimeout(timer); timer = setTimeout(preview, 250); };
+  const later = () => { dirty = true; saver?.later(); clearTimeout(timer); timer = setTimeout(preview, 250); };
+  const values = () => ({ schedule: rows.map((r) => ({ t: r.t, note: r.note, s: r.s, e: r.e, ts: r.ts, te: r.te, team: r.team, k: r.k })), scheduleTitle: title, scheduleNote: note, scheduleTeams: teams });
+  const key = draftKey("schedule", id), draft0 = edit && !dr ? readDraft(key) : null;
+  const saver = edit ? draftSaver(key, () => (dirty && (dr || !seeded || touched) ? { v: structuredClone(values()) } : null)) : null;
+  let touched = false;
+  $("#schRows")?.addEventListener("input", () => { touched = true; }); $("#schAdd")?.addEventListener("click", () => { touched = true; });
+  if (draft0) showDraftBar(`มีตารางที่ยังไม่ได้บันทึก (${fmtStamp(new Date(draft0.savedAt).toISOString())})`, () => viewSchedule(id, draft0), saver.drop);
   // เวลาเริ่มต่อจากเวลาจบของขั้นก่อนหน้าให้เอง เฉพาะเมื่อเป็นวันเดียวกัน (ขั้นแรกของวันกรอกเอง) · พิมพ์แก้แล้วจะไม่ทับอีก
   // ทีมเดียวกันต่อจากงานของทีมตัวเอง (หรืองานที่ทำพร้อมกันทุกคน) · ขั้นของทุกคนรอให้ทีมที่แยกกันเสร็จครบก่อน
   const linked = (i) => {
@@ -1862,10 +2037,10 @@ function viewSchedule(id) {
   function drawRows() {
     const box = $("#schRows"); if (!box) return;
     box.innerHTML = rows.map((r, i) => `<div class="sch-row" data-i="${i}">
-      <div class="sch-head"><b>${i + 1}</b><input data-f="t" value="${esc(r.t)}" placeholder="รายละเอียดงาน">
+      <div class="sch-head"><b>${i + 1}</b><input data-f="t" aria-label="รายละเอียดขั้นที่ ${i + 1}" value="${esc(r.t)}" placeholder="รายละเอียดงาน">
         <button type="button" class="btn sm" data-up ${i ? "" : "disabled"} aria-label="เลื่อนขึ้น">↑</button><button type="button" class="btn sm" data-del aria-label="ลบขั้นตอน">✕</button></div>
       <div class="sch-when"><label>วันเริ่ม<select data-f="d1">${dayOpts(Math.floor(r.s / 2))}</select></label><label>เวลาเริ่ม<input type="time" data-f="ts" value="${esc(r.ts)}"></label><label>วันจบ<select data-f="d2">${dayOpts(Math.floor(r.e / 2))}</select></label><label>เวลาจบ<input type="time" data-f="te" value="${esc(r.te)}"></label><label>ใครทำ<select data-f="team">${opt("", "ทุกคน", r.team)}${SCH_TEAMS.map((k) => opt(k, teamLabel(k), r.team)).join("")}</select></label><label>ชนิด<select data-f="k">${opt("work", "ทำงาน (เขียว)", r.k)}${opt("travel", "เดินทาง (เหลือง)", r.k)}</select></label></div>
-      <input data-f="note" value="${esc(r.note)}" placeholder="หมายเหตุตัวแดง (ไม่บังคับ)">
+      <input data-f="note" aria-label="หมายเหตุขั้นที่ ${i + 1}" value="${esc(r.note)}" placeholder="หมายเหตุตัวแดง (ไม่บังคับ)">
     </div>`).join("");
     $$(".sch-row", box).forEach((el) => {
       const i = +el.dataset.i, r = rows[i];
@@ -1901,8 +2076,11 @@ function viewSchedule(id) {
     const list = rows.map((r) => ({ t: r.t.trim(), note: r.note.trim(), s: r.s, e: r.e, ts: r.ts, te: r.te, team: r.team, k: r.k })).filter((r) => r.t);
     const bad = list.findIndex((r) => r.ts && r.te && Math.floor(r.s / 2) === Math.floor(r.e / 2) && r.te < r.ts);
     if (bad >= 0) { toast(`ขั้นตอน “${list[bad].t}” เวลาจบก่อนเวลาเริ่ม`, "error"); return; }
-    await saveJob(id, { scheduleNote: note.trim(), scheduleTeams: teams, schedule: list, scheduleTitle: title.trim(), dayPlan: planFromSchedule(list, workDays), updatedAt: new Date().toISOString(), updatedBy: state.user.name });
-    dirty = false; toast("บันทึกตารางแผนงานแล้ว");
+    const data = { scheduleNote: note.trim(), scheduleTeams: teams, schedule: list, scheduleTitle: title.trim(), dayPlan: planFromSchedule(list, workDays) };
+    if (!(await okToWrite(id, opened, data, Object.keys(data)))) return;
+    await saveJob(id, { ...data, updatedAt: new Date().toISOString(), updatedBy: state.user.name });
+    opened = structuredClone({ ...opened, ...data });
+    dirty = false; saver.drop(); savedToast("บันทึกตารางแผนงานแล้ว");
   }));
 
   // ไฟล์ออกจากสิ่งที่เห็นบนจอ (รวมที่ยังไม่ได้บันทึก)
@@ -1926,32 +2104,36 @@ function viewSchedule(id) {
 }
 
 /* ================================================================ บันทึก Report */
-function viewReport(id) {
-  const j = findJob(id);
-  if (!j) return notFound();
-  if (!can.report(j)) return denied();
+function viewReport(id, dr) {
+  const job = findJob(id);
+  if (!job) return notFound();
+  if (!can.report(job)) return denied();
+  // dr = ร่างที่กรอกค้างไว้: เอาเฉพาะช่องที่ผู้ใช้แก้ในร่างมาวางทับข้อมูลปัจจุบันของงาน
+  const j = dr ? { ...job, ...pickKeys(dr.v, changedKeys(dr.base, dr.v)) } : job;
+  const opened = dr ? { ...job, ...dr.opened } : structuredClone(job);
   const defStart = j.workStart || (j.startDate ? j.startDate + "T08:00" : "");
   const defEnd = j.workEnd || (j.endDate ? j.endDate + "T17:00" : "");
   view.innerHTML = `
     <a class="back" href="#/job/${esc(id)}">← กลับ</a>
     <div class="page-head"><div><h1>Report: ${esc(tTitle(j))}</h1><div class="sub muted">${fmtRange(j.startDate, j.endDate)}</div></div></div>
+    ${draftBarHtml}
     <form id="repForm" class="panel form" novalidate>
-      <label>สถานะงาน<select name="status">${Object.entries(STATUSES).map(([k, s]) => opt(k, statusText(s), j.status === "planned" || !j.status ? "done" : j.status)).join("")}</select></label>
+      <label>สถานะงาน<select name="status">${Object.entries(STATUSES).map(([k, s]) => opt(k, statusText(s), dr ? dr.v.status : j.status === "planned" || !j.status ? "done" : j.status)).join("")}</select></label>
       <label id="reasonWrap">เหตุผล (เลื่อน/ยกเลิก)<input name="statusReason" value="${esc(j.statusReason)}"></label>
       <div class="full">
-        <label>พิกัด GPS <span class="hint">— บันทึกเฉพาะตอนอยู่ที่โรงงานลูกค้า</span></label>
+        <div class="jf-label">พิกัด GPS <span class="hint">— บันทึกเฉพาะตอนอยู่ที่โรงงานลูกค้า</span></div>
         <div class="gps-row">
           <label>ละติจูด<input name="gpsLat" inputmode="decimal" value="${esc(j.gpsLat ?? "")}"></label>
           <label>ลองจิจูด<input name="gpsLng" inputmode="decimal" value="${esc(j.gpsLng ?? "")}"></label>
           <button type="button" class="btn" id="gpsBtn">ใช้ตำแหน่งปัจจุบัน</button>
         </div>
       </div>
-      <label>สรุปจำนวนวันที่ทำงาน<select name="actualDays"><option value="">—</option>${Array.from({ length: 24 }, (_, i) => opt(i + 1, i + 1, j.actualDays ?? jobDates(j).length)).join("")}</select></label>
+      <label>สรุปจำนวนวันที่ทำงาน<input type="number" name="actualDays" min="0" max="366" inputmode="numeric" value="${esc(j.actualDays ?? jobDates(j).length)}"></label>
       <label>สรุปจำนวนคน<input type="number" name="actualHeadcount" min="0" value="${esc(j.actualHeadcount ?? (j.employeeIds || []).length)}"></label>
       <label>เวลาเริ่มงาน<input type="datetime-local" name="workStart" value="${esc(defStart)}"></label>
       <label>เวลาจบงาน<input type="datetime-local" name="workEnd" value="${esc(defEnd)}"></label>
       <div class="full">
-        <label>สรุปจำนวนอุปกรณ์ที่ล้าง <span class="hint">— ใส่เฉพาะที่ล้าง (ตัว)</span></label>
+        <div class="jf-label">สรุปจำนวนอุปกรณ์ที่ล้าง <span class="hint">— ใส่เฉพาะที่ล้าง (ตัว)</span></div>
         <div class="wash-grid">${washKeys(j.washCounts).map((k) => `<label class="wash-item"><span>${esc(k)}</span><input type="number" min="0" max="999" inputmode="numeric" data-wash="${esc(k)}" value="${esc((j.washCounts || {})[k] ?? "")}" placeholder="0"></label>`).join("") || '<span class="muted small">ยังไม่มีรายการ (แอดมินเพิ่มได้ที่ ผู้ใช้งาน → ตั้งค่ารายการ)</span>'}</div>
         <div id="washUse"></div>
         <datalist id="chemList">${CHEMICALS.map((c) => `<option value="${esc(c)}">`).join("")}</datalist>
@@ -1959,8 +2141,8 @@ function viewReport(id) {
       <div class="full" id="dayRep" hidden></div>
       <label class="full">ปัญหาที่พบ / บันทึกช่วยจำ<textarea name="issues" rows="4">${esc(j.issues)}</textarea></label>
       <div class="full" id="photoBox"></div>
-      ${can.edit() ? `<label>ต้นทุนงานที่ประเมินไว้ (บาท)<input type="number" name="estCost" min="0" step="0.01" value="${esc(j.estCost ?? "")}"></label>` : ""}
-      <p id="formErr" class="form-error full" hidden></p>
+      ${can.edit() ? `<label>ต้นทุนงานที่ประเมินไว้ (บาท)<input type="number" name="estCost" min="0" step="0.01" placeholder="กำลังโหลด…" value="${esc(dr?.cost ?? "")}"></label>` : ""}
+      <p id="formErr" class="form-error full" role="alert" hidden></p>
       <div class="form-actions full"><a class="btn ghost" href="#/job/${esc(id)}">ยกเลิก</a><button class="btn primary" type="submit">บันทึก Report</button></div>
     </form>`;
   const f = $("#repForm");
@@ -2040,7 +2222,7 @@ function viewReport(id) {
   const photoOn = !!DRIVE_UPLOAD_URL && MODE === "firebase";
   const photos = {};
   PHOTO_PHASES.forEach((p) => (photos[p.key] = ((j.photos || {})[p.key] || []).map((x) => ({ id: x.id, cap: x.cap || "" }))));
-  const removedSaved = [];
+  const removedSaved = [...(dr?.removed || [])];
   let folderUrl = j.driveFolderUrl || "", uploading = 0, chain = Promise.resolve();
   function drawPhotos() {
     $("#photoBox").innerHTML = `<div class="ph-head"><b>รูปประกอบงาน</b> <span class="hint">— ย่อ/บีบอัดอัตโนมัติ แล้วเก็บใน Google Drive โฟลเดอร์ “รวมรูปงานภายนอก / ${esc(j.title)} ${esc(j.startDate)}”</span></div>
@@ -2082,7 +2264,7 @@ function viewReport(id) {
           console.error(e);
           const i = L.indexOf(item); if (i >= 0) L.splice(i, 1);
           toast("อัปโหลดรูปไม่สำเร็จ: " + (e.message || e), "error");
-        } finally { item.busy = false; URL.revokeObjectURL(item.local); item.local = ""; uploading--; redraw(); }
+        } finally { item.busy = false; URL.revokeObjectURL(item.local); item.local = ""; uploading--; redraw(); saver.later(); }
       });
     });
   }
@@ -2091,10 +2273,54 @@ function viewReport(id) {
     if (x.busy) x.gone = true;
     else if (x.fresh) driveCall({ action: "delete", id: x.id }).catch(() => {});
     else removedSaved.push(x.id);
-    redraw();
+    redraw(); saver.later();
   }
-  const redraw = () => { drawPhotos(); drawWu(); };
-  redraw();
+  // ออกจากหน้านี้ไปแล้วแต่รูปยังอัปโหลดอยู่: ไม่ต้องวาด แค่เก็บรหัสรูปลงร่าง
+  const redraw = () => { if (f.isConnected) { drawPhotos(); drawWu(); } else saver.now(); };
+  drawPhotos(); drawWu();
+  /* ---------- ค่าทั้งหมดในฟอร์ม (ใช้ทั้งตอนบันทึก เก็บร่าง และหาว่าแก้ช่องไหน) */
+  function build() {
+    const d = {
+      status: f.status.value,
+      statusReason: ["postponed", "cancelled"].includes(f.status.value) ? f.statusReason.value.trim() : "",
+      gpsLat: numOrNull(f.gpsLat.value.trim()), gpsLng: numOrNull(f.gpsLng.value.trim()),
+      actualDays: numOrNull(f.actualDays.value), actualHeadcount: numOrNull(f.actualHeadcount.value),
+      workStart: f.workStart.value, workEnd: f.workEnd.value, issues: f.issues.value.trim(),
+    };
+    const actual = repSrc === "plan" ? plan : Array.from({ length: nDays }, (_, i) => (own[i] || "").trim());
+    const wrote = showDays && actual.some((t) => t);
+    if (wrote || j.dayReport?.length) Object.assign(d, { dayReport: wrote ? actual : [], dayReportSrc: wrote ? repSrc : "" });
+    d.washCounts = Object.fromEntries($$("[data-wash]", f).map((i) => [i.dataset.wash, Math.max(0, Math.round(Number(i.value) || 0))]).filter(([, n]) => n > 0));
+    wuRead();
+    d.washUse = {};
+    Object.entries(d.washCounts).forEach(([k, n]) => {
+      const us = (wu[k] || []).slice(0, n).map((u) => ({
+        name: u.name.trim(), water: Number(u.water) || 0,
+        chems: u.chems.map((c) => ({ name: c.name.trim(), l: Number(c.l) || 0 })).filter((c) => c.name && c.l > 0),
+        note: u.note.trim(), photos: u.photos.filter((x) => x.id).map((x) => ({ id: x.id, cap: x.cap.trim() })),
+      }));
+      if (us.some((u) => u.water > 0 || u.chems.length || u.note || u.photos.length)) d.washUse[k] = us;
+    });
+    if (photoOn || (j.photos && Object.keys(j.photos).length)) {
+      d.driveFolderUrl = folderUrl;
+      d.photos = Object.fromEntries(PHOTO_PHASES.map((p) => [p.key, photos[p.key].filter((x) => x.id).map((x) => ({ id: x.id, cap: x.cap.trim() }))]));
+    }
+    return d;
+  }
+  const orig = dr ? dr.base : build();
+  let cost0 = null, costTouched = dr?.cost != null;
+  if (f.estCost) {
+    f.estCost.addEventListener("input", () => (costTouched = true));
+    getCost(job).then((v) => { cost0 = v; f.estCost.placeholder = ""; if (!costTouched) f.estCost.value = v ?? ""; }).catch(() => { f.estCost.placeholder = "โหลดค่าเดิมไม่ได้ (ไม่มีสัญญาณ)"; });
+  }
+  const key = draftKey("report", id), draft0 = dr ? null : readDraft(key);
+  const saver = draftSaver(key, () => {
+    const v = build();
+    if (!changedKeys(orig, v).length && !costTouched && !removedSaved.length) return null;
+    return { v, base: orig, opened: pickKeys(opened, Object.keys(v)), removed: removedSaved, cost: costTouched ? f.estCost?.value ?? null : null };
+  });
+  f.addEventListener("input", saver.later); f.addEventListener("change", saver.later); f.addEventListener("click", saver.later);
+  if (draft0) showDraftBar(`มี Report ที่กรอกค้างไว้ (${fmtStamp(new Date(draft0.savedAt).toISOString())})`, () => viewReport(id, draft0), saver.drop);
   f.addEventListener("submit", async (ev) => {
     ev.preventDefault();
     const lat = numOrNull(f.gpsLat.value.trim()), lng = numOrNull(f.gpsLng.value.trim());
@@ -2107,43 +2333,25 @@ function viewReport(id) {
     }
     if (uploading) { errP.textContent = "รอรูปอัปโหลดให้เสร็จก่อนบันทึก"; errP.hidden = false; return; }
     errP.hidden = true;
-    const d = {
-      status: f.status.value,
-      statusReason: ["postponed", "cancelled"].includes(f.status.value) ? f.statusReason.value.trim() : "",
-      gpsLat: lat, gpsLng: lng,
-      actualDays: numOrNull(f.actualDays.value), actualHeadcount: numOrNull(f.actualHeadcount.value),
-      workStart: f.workStart.value, workEnd: f.workEnd.value, issues: f.issues.value.trim(),
-      reportedAt: new Date().toISOString(), reportedBy: state.user.name,
-    };
-    const actual = repSrc === "plan" ? plan : Array.from({ length: nDays }, (_, i) => (own[i] || "").trim());
-    const wrote = showDays && actual.some((t) => t);
-    if (wrote || j.dayReport?.length) Object.assign(d, { dayReport: wrote ? actual : [], dayReportSrc: wrote ? repSrc : "" });
-    if (can.edit() && f.estCost) d.estCost = numOrNull(f.estCost.value);
-    d.washCounts = Object.fromEntries($$("[data-wash]", f).map((i) => [i.dataset.wash, Math.max(0, Math.round(Number(i.value) || 0))]).filter(([, n]) => n > 0));
-    wuRead();
-    d.washUse = {};
-    Object.entries(d.washCounts).forEach(([k, n]) => {
-      const us = (wu[k] || []).slice(0, n).map((u) => ({
-        name: u.name.trim(), water: Number(u.water) || 0,
-        chems: u.chems.map((c) => ({ name: c.name.trim(), l: Number(c.l) || 0 })).filter((c) => c.name && c.l > 0),
-        note: u.note.trim(), photos: u.photos.filter((x) => x.id).map((x) => ({ id: x.id, cap: x.cap.trim() })),
-      }));
-      if (us.some((u) => u.water > 0 || u.chems.length || u.note || u.photos.length)) d.washUse[k] = us;
-    });
+    const v = build(), costNow = f.estCost ? numOrNull(f.estCost.value) : null;
+    // แก้ Report เดิม: ส่งเฉพาะช่องที่เปลี่ยน · Report ครั้งแรก: ส่งทุกช่อง
+    let keys = job.reportedAt ? changedKeys(orig, v) : Object.keys(v);
+    if (keys.some((k) => k === "status" || k === "statusReason")) keys = [...new Set([...keys, "status", "statusReason"])];
+    const costChanged = costTouched && !same(costNow, cost0);
+    if (!keys.length && !costChanged) { saver.clear(); toast("ไม่มีอะไรเปลี่ยนแปลง"); location.hash = "#/job/" + id; return; }
+    if (keys.length && !(await okToWrite(id, opened, v, keys))) return;
+    const d = { ...pickKeys(v, keys), reportedAt: new Date().toISOString(), reportedBy: state.user.name }, washNow = v.washCounts;
     // เครื่องที่ถูกลดจำนวนออก / ชนิดที่ตั้งเป็น 0 ตัว: รูปที่ผูกไว้เอาออกจาก Drive ด้วย
     Object.entries(wu).forEach(([k, us]) => us.forEach((u, i) => {
-      if (i < (d.washCounts[k] || 0)) return;
+      if (i < (washNow[k] || 0)) return;
       u.photos.filter((x) => x.id).forEach((x) => (x.fresh ? driveCall({ action: "delete", id: x.id }).catch(() => {}) : removedSaved.push(x.id)));
     }));
-    if (photoOn || (j.photos && Object.keys(j.photos).length)) {
-      d.driveFolderUrl = folderUrl;
-      d.photos = Object.fromEntries(PHOTO_PHASES.map((p) => [p.key, photos[p.key].filter((x) => x.id).map((x) => ({ id: x.id, cap: x.cap.trim() }))]));
-      d.driveFolderUrl = folderUrl;
-    }
     await busy($("button[type=submit]", f), async () => {
       await saveJob(id, d);
+      if (costChanged) await saveCost(findJob(id) || job, costNow, cost0);
+      saver.clear();
       removedSaved.forEach((rid) => driveCall({ action: "delete", id: rid }).catch(() => {})); // เอารูปที่ลบออกจาก Report ไปไว้ในถังขยะของ Drive
-      toast("บันทึก Report แล้ว"); location.hash = "#/job/" + id;
+      savedToast("บันทึก Report แล้ว"); location.hash = "#/job/" + id;
     });
   });
 }
@@ -2226,7 +2434,7 @@ function viewAnnouncements() {
   $$("[data-del]").forEach((b) => (b.onclick = async () => {
     const a = state.announcements.find((x) => x.id === b.dataset.del);
     if (!(await confirmBox(`ลบประกาศ “${a.title}”?`, "ลบประกาศ", { danger: true }))) return;
-    await busy(b, async () => { await api.remove("announcements", a.id); state.announcements = state.announcements.filter((x) => x.id !== a.id); toast("ลบแล้ว"); viewAnnouncements(); });
+    await busy(b, async () => { await api.remove("announcements", a.id); state.announcements = state.announcements.filter((x) => x.id !== a.id); savedToast("ลบแล้ว"); viewAnnouncements(); }, { fail: "ลบไม่สำเร็จ" });
   }));
 }
 function annForm(a) {
@@ -2237,10 +2445,11 @@ function annForm(a) {
       <label class="full">ลิงก์<input name="link" type="url" placeholder="https://" value="${esc(a?.link)}"></label>
       <label class="full">ลิงก์รูปภาพ<input name="imageUrl" type="url" placeholder="https://" value="${esc(a?.imageUrl)}"></label>
       <label class="chk full"><input type="checkbox" name="pinned" ${a?.pinned ? "checked" : ""}> ปักหมุดไว้บนสุด</label>
-      <p id="annErr" class="form-error full" hidden></p>
+      <p id="annErr" class="form-error full" role="alert" hidden></p>
       <div class="form-actions full"><button type="button" class="btn ghost" data-x>ยกเลิก</button><button class="btn primary">บันทึก</button></div>
     </form>`);
   $("[data-x]", c).onclick = closeModal;
+  const before = a ? { ...a } : null;
   const f = $("#annForm", c);
   f.addEventListener("submit", async (ev) => {
     ev.preventDefault();
@@ -2249,9 +2458,9 @@ function annForm(a) {
     if (!d.title) { e.textContent = "กรุณากรอกหัวข้อ"; e.hidden = false; return; }
     if ((d.link && !safeUrl(d.link)) || (d.imageUrl && !safeUrl(d.imageUrl))) { e.textContent = "ลิงก์ต้องขึ้นต้นด้วย http:// หรือ https://"; e.hidden = false; return; }
     await busy($("button.primary", f), async () => {
-      if (a) { await api.update("announcements", a.id, d); const cur = state.announcements.find((x) => x.id === a.id); if (cur) Object.assign(cur, d); }
+      if (a) { const ks = changedKeys(before, d); if (ks.length) await api.update("announcements", a.id, pickKeys(d, ks)); const cur = state.announcements.find((x) => x.id === a.id); if (cur) Object.assign(cur, d); }
       else { Object.assign(d, { author: state.user.name, createdAt: new Date().toISOString() }); const it = await api.add("announcements", d); if (!state.announcements.some((x) => x.id === it.id)) state.announcements.push(it); }
-      closeModal(); toast("บันทึกแล้ว"); viewAnnouncements();
+      closeModal(); savedToast("บันทึกแล้ว"); viewAnnouncements();
     });
   });
 }
@@ -2283,17 +2492,17 @@ function openTransfer(j, st) {
     <div class="jf-label" style="margin-top:.7rem">3) ไปงานไหน</div>
     <label class="chk"><input type="radio" name="trMode" value="new" ${st.mode === "new" ? "checked" : ""}> สร้างงานใหม่ (งานด่วน/แทรก)</label>
     <div id="trNew" style="margin:.4rem 0 .6rem 1.4rem" ${st.mode === "new" ? "" : "hidden"}>
-      <input type="text" id="trTitle" placeholder="ชื่อลูกค้า / ชื่องานใหม่" value="${esc(st.title)}" style="width:100%;margin-bottom:.4rem">
-      <select id="trType" style="width:100%;margin-bottom:.4rem">${JOB_TYPES.map((t) => `<option value="${esc(t.name)}" ${t.name === st.type ? "selected" : ""}>${typeEmoji(t.name) ? esc(typeEmoji(t.name)) + " " : ""}${esc(t.name)}</option>`).join("")}</select>
+      <input type="text" id="trTitle" aria-label="ชื่อลูกค้า / ชื่องานใหม่" placeholder="ชื่อลูกค้า / ชื่องานใหม่" value="${esc(st.title)}" style="width:100%;margin-bottom:.4rem">
+      <select id="trType" aria-label="ประเภทงานใหม่" style="width:100%;margin-bottom:.4rem">${JOB_TYPES.map((t) => `<option value="${esc(t.name)}" ${t.name === st.type ? "selected" : ""}>${typeEmoji(t.name) ? esc(typeEmoji(t.name)) + " " : ""}${esc(t.name)}</option>`).join("")}</select>
       <div class="small muted" style="margin-bottom:.2rem">วันที่จบงานใหม่</div>
       <button type="button" class="datebtn" id="trEndBtn">${esc(dowDate(st.end))}</button>
     </div>
     <label class="chk"><input type="radio" name="trMode" value="old" ${st.mode === "old" ? "checked" : ""}> งานที่มีอยู่แล้ว</label>
     <div id="trOld" style="margin:.4rem 0 .6rem 1.4rem" ${st.mode === "old" ? "" : "hidden"}>
-      <input type="search" id="trQ" placeholder="ค้นหาชื่องาน" value="${esc(st.q)}" style="width:100%;margin-bottom:.4rem">
-      <select id="trSel" size="6" style="width:100%"></select>
+      <input type="search" id="trQ" aria-label="ค้นหาชื่องาน" placeholder="ค้นหาชื่องาน" value="${esc(st.q)}" style="width:100%;margin-bottom:.4rem">
+      <select id="trSel" aria-label="งานปลายทาง" size="6" style="width:100%"></select>
     </div>
-    <p id="trErr" class="form-error" hidden></p>
+    <p id="trErr" class="form-error" role="alert" hidden></p>
     <div class="form-actions"><button class="btn ghost" data-x>ยกเลิก</button><button class="btn primary" id="trOk">โอนคน</button></div>`);
   const capture = () => {
     st.eids = $$("[data-e]", c).filter((x) => x.checked).map((x) => x.dataset.e);
@@ -2329,6 +2538,7 @@ function openTransfer(j, st) {
       if ((dest.endDate || dest.startDate) < date) return err("งานปลายทางจบก่อนวันที่เริ่มโอน — เลือกวันที่หรืองานใหม่");
     }
     ev.target.disabled = true;
+    j = findJob(j.id) || j;   // ใช้ข้อมูลล่าสุด เผื่อมีคนแก้ระหว่างเปิดหน้าต่างนี้
     try {
       const at = new Date().toISOString(), by = state.user.name, stamp = { updatedAt: at, updatedBy: by };
       const prevDay = addDays(date, -1);
@@ -2365,14 +2575,15 @@ function openTransfer(j, st) {
       const d1 = { employeeIds: ids, empRanges: ranges, transfers: [...(j.transfers || []), { dir: "out", date, jobId: destId, title: destTitle, empIds: eids, at, by }], ...stamp };
       await api.update("jobs", j.id, d1); Object.assign(j, d1);
       audit("transfer", j.id, j.title, [{ f: "employeeIds", a: `อยู่ในงานนี้ถึง ${prevDay}`, b: `โอนไป “${destTitle}” ตั้งแต่ ${date}: ${eids.map(empName).join(", ")}` }]);
-      closeModal(); toast(`โอน ${eids.length} คนไป “${destTitle}” แล้ว`); route({ keep: true });
+      closeModal(); savedToast(`โอน ${eids.length} คนไป “${destTitle}” แล้ว`); route({ keep: true });
     } catch (ex) { console.error(ex); err("โอนไม่สำเร็จ: " + (ex.code || ex.message) + " (ตรวจดูงานทั้งสองก่อนลองใหม่)"); ev.target.disabled = false; }
   };
 }
 
 /* ---------- ประวัติการแก้ไข (แอดมิน) */
-const auditRow = (x, withJob) => `<li class="audit-row">
-  <div><b>${esc(AUDIT_ACTIONS[x.action] || x.action)}</b> · ${esc(x.user || "-")} <span class="muted small">(${esc(ROLES[x.role] || x.role || "-")})</span> · <span class="muted small">${fmtStamp(x.at)}</span></div>
+// ชื่อผู้ทำรายการยึดตามบัญชีที่ล็อกอินจริง (uid) ไม่ใช่ชื่อที่ส่งมากับบันทึก
+const auditRow = (x, withJob, names) => `<li class="audit-row">
+  <div><b>${esc(AUDIT_ACTIONS[x.action] || x.action)}</b> · ${esc(names?.get(x.uid) || x.user || "-")} <span class="muted small">(${esc(ROLES[x.role] || x.role || "-")})</span> · <span class="muted small">${fmtStamp(x.at)}</span></div>
   ${withJob ? `<div class="small">${x.jobId ? `<a href="#/job/${esc(x.jobId)}">${esc(x.title || "(ไม่มีชื่อ)")}</a>` : esc(x.title || "")}</div>` : ""}
   ${(x.changes || []).map((c) => `<div class="small audit-ch"><span class="muted">${esc(AUDIT_FIELDS[c.f] || c.f)}:</span> ${esc(c.a)} <b>→</b> ${esc(c.b)}</div>`).join("")}
 </li>`;
@@ -2384,16 +2595,16 @@ async function openAuditModal(j) {
     <div class="form-actions"><button class="btn ghost" data-x>ปิด</button></div>`);
   $("[data-x]", c).onclick = closeModal;
   try {
-    const rows = await api.logs({ jobId: j.id });
-    $("#auditList", c).innerHTML = rows.length ? rows.map((x) => auditRow(x, false)).join("") : `<li class="muted small">ยังไม่มีบันทึก (ระบบเริ่มเก็บประวัติตั้งแต่เปิดใช้ฟีเจอร์นี้)</li>`;
+    const [rows, names] = await Promise.all([api.logs({ jobId: j.id }), userNames()]);
+    $("#auditList", c).innerHTML = rows.length ? rows.map((x) => auditRow(x, false, names)).join("") : `<li class="muted small">ยังไม่มีบันทึก (ระบบเริ่มเก็บประวัติตั้งแต่เปิดใช้ฟีเจอร์นี้)</li>`;
   } catch (e) { $("#auditList", c).innerHTML = `<li style="color:var(--bad)">โหลดประวัติไม่สำเร็จ (${esc(e.code || e.message)})</li>`; }
 }
 async function viewAudit() {
   if (!can.admin()) return denied();
   view.innerHTML = `<a class="back" href="#/users">← กลับ</a><div class="page-head"><h1>บันทึกกิจกรรม</h1></div><p class="muted small">แสดง 200 รายการล่าสุด ว่าใครสร้าง/แก้/ลบงานอะไร (เฉพาะแอดมินเห็น)</p><div class="panel"><ul class="audit-list" id="auditAll"><li class="muted">กำลังโหลด…</li></ul></div>`;
   try {
-    const rows = await api.logs({ max: 200 });
-    $("#auditAll").innerHTML = rows.length ? rows.map((x) => auditRow(x, true)).join("") : `<li class="muted">ยังไม่มีบันทึก</li>`;
+    const [rows, names] = await Promise.all([api.logs({ max: 200 }), userNames()]);
+    $("#auditAll").innerHTML = rows.length ? rows.map((x) => auditRow(x, true, names)).join("") : `<li class="muted">ยังไม่มีบันทึก</li>`;
   } catch (e) { $("#auditAll").innerHTML = `<li style="color:var(--bad)">โหลดไม่สำเร็จ (${esc(e.code || e.message)}) — ตรวจว่าเผยแพร่ Firestore Rules ล่าสุดแล้ว</li>`; }
 }
 
@@ -2453,10 +2664,10 @@ const avatar = (e, cls = "") => `<span class="avatar ${cls}">${safeUrl(e.photoUr
 function viewEmployees() {
   view.innerHTML = `
     <div class="page-head"><h1>พนักงาน</h1>${can.admin() ? `<a class="btn primary" href="#/employee/new">+ เพิ่มพนักงาน</a>` : ""}</div>
-    <div class="filters" style="grid-template-columns:1fr auto auto">
-      <input id="eq" type="search" placeholder="ค้นหาชื่อ / รหัส / เบอร์โทร" value="${esc(empQ)}">
+    <div class="emp-filters">
+      <input id="eq" type="search" aria-label="ค้นหาพนักงาน" placeholder="ค้นหาชื่อ / รหัส / เบอร์โทร" value="${esc(empQ)}">
       <button type="button" class="btn ${empRank ? "primary" : ""}" id="erank">จัดอันดับตามเลเวล</button>
-      ${can.admin() ? `<label class="chk"><input type="checkbox" id="einact" ${showInactive ? "checked" : ""}> แสดงคนที่ลาออก</label>` : "<span></span>"}
+      ${can.admin() ? `<label class="chk"><input type="checkbox" id="einact" ${showInactive ? "checked" : ""}> แสดงคนที่ลาออก</label>` : ""}
     </div>
     <div id="empList"></div>`;
   const render = () => {
@@ -2499,7 +2710,7 @@ function viewEmployeeDetail(id) {
   if (!e) return notFound();
   const jobs = state.jobs.filter((j) => (j.employeeIds || []).includes(id)).sort((a, b) => b.startDate.localeCompare(a.startDate));
   const thisMonth = today().slice(0, 7);
-  const daysThisMonth = jobs.filter((j) => !["cancelled", "postponed"].includes(j.status)).reduce((s, j) => { const sp = empSpan(j, id); return s + (sp ? jobDates(j).filter((d) => d.startsWith(thisMonth) && d >= sp.startDate && d <= sp.endDate).length : 0); }, 0);
+  const daysThisMonth = jobs.filter((j) => !["cancelled", "postponed"].includes(j.status)).reduce((s, j) => s + empDaysInMonth(j, id, thisMonth), 0);
   const tel = (e.phone || "").replace(/[^\d+]/g, "");
   const L = empLevel(id);
   view.innerHTML = `
@@ -2528,9 +2739,10 @@ function viewEmployeeDetail(id) {
       <dl class="grid-dl">${COURSES.map((c) => `<div><dt>${esc(c.name)}</dt><dd>${trainingCell(e.trainings?.[c.key])}</dd></div>`).join("")}</dl>
     </section>
     <section class="panel"><h2>ประวัติงาน</h2>
-      ${jobs.length ? `<div class="cards">${jobs.slice(0, 30).map(jobCard).join("")}</div>` : `<p class="muted">ยังไม่มีงาน</p>`}
+      ${jobs.length ? `<div class="cards">${jobs.slice(0, 30).map((j) => jobCard(j, true)).join("")}</div>` : `<p class="muted">ยังไม่มีงาน</p>`}
       ${state.fullJobs ? "" : `<p class="muted small">แสดงงานย้อนหลัง 1 ปีและงานล่วงหน้า · <button type="button" class="btn sm" id="empLoadOld">โหลดงานเก่าทั้งหมด</button></p>`}
     </section>`;
+  bindJobCards(view, () => route({ keep: true }));
   $("#empLoadOld")?.addEventListener("click", (ev) => { ev.target.disabled = true; ev.target.textContent = "กำลังโหลด…"; ensureFullJobs().then(() => route({ keep: true })).catch(() => { ev.target.textContent = "โหลดไม่สำเร็จ ลองใหม่"; ev.target.disabled = false; }); });
 }
 function viewEmployeeForm(id) {
@@ -2548,13 +2760,13 @@ function viewEmployeeForm(id) {
       <label>อีเมล<input name="email" type="email" value="${esc(e?.email)}"></label>
       <label class="full">ลิงก์รูปภาพ<input name="photoUrl" type="url" placeholder="https://" value="${esc(e?.photoUrl)}"></label>
       <label class="chk full"><input type="checkbox" name="active" ${e?.active === false ? "" : "checked"}> ยังทำงานอยู่ (เอาออกเมื่อลาออก — ประวัติงานยังอยู่)</label>
-      <p id="formErr" class="form-error full" hidden></p>
+      <p id="formErr" class="form-error full" role="alert" hidden></p>
       <div class="form-actions full">
         ${id ? `<button type="button" class="btn danger" id="delEmp" style="margin-right:auto">ลบ</button>` : ""}
         <a class="btn ghost" href="${id ? "#/employee/" + esc(id) : "#/employees"}">ยกเลิก</a><button class="btn primary">บันทึก</button>
       </div>
     </form>`;
-  const f = $("#empForm");
+  const f = $("#empForm"), before = e ? { ...e } : null;
   f.addEventListener("submit", async (ev) => {
     ev.preventDefault();
     const d = { name: f.name.value.trim(), empCode: f.empCode.value.trim(), team: f.team.value, phone: f.phone.value.trim(), email: f.email.value.trim(), photoUrl: f.photoUrl.value.trim(), active: f.active.checked };
@@ -2562,17 +2774,17 @@ function viewEmployeeForm(id) {
     if (!d.name) { p.textContent = "กรุณากรอกชื่อ"; p.hidden = false; return; }
     if (d.photoUrl && !safeUrl(d.photoUrl)) { p.textContent = "ลิงก์รูปต้องขึ้นต้นด้วย https://"; p.hidden = false; return; }
     await busy($("button.primary", f), async () => {
-      let nid = id;
-      if (id) { await api.update("employees", id, d); const cur = findEmp(id); if (cur) Object.assign(cur, d); }
-      else { const item = await api.add("employees", { ...d, trainings: {} }); if (!findEmp(item.id)) state.employees.push(item); nid = item.id; }
-      toast("บันทึกแล้ว"); location.hash = "#/employee/" + nid;
+      const ks = id ? changedKeys(before, d) : null;   // ส่งเฉพาะช่องที่เปลี่ยน
+      const nid = id && !ks.length ? id : await saveEmp(id, id ? pickKeys(d, ks) : { ...d, trainings: {} });
+      const cur = findEmp(nid); if (cur) Object.assign(cur, d); else state.employees.push({ id: nid, ...d, trainings: {} });
+      savedToast("บันทึกแล้ว"); location.hash = "#/employee/" + nid;
     });
   });
   $("#delEmp")?.addEventListener("click", async (ev) => {
     const used = state.jobs.filter((j) => (j.employeeIds || []).includes(id)).length;
     const msg = used ? `${e.name} มีอยู่ใน ${used} งาน ถ้าลบ ชื่อในงานเหล่านั้นจะหายไป แนะนำให้เอาเครื่องหมาย “ยังทำงานอยู่” ออกแทน ต้องการลบจริงหรือไม่?` : `ลบ ${e.name}?`;
     if (!(await confirmBox(msg, "ลบ", { danger: true }))) return;
-    await busy(ev.target, async () => { await api.remove("employees", id); state.employees = state.employees.filter((x) => x.id !== id); toast("ลบแล้ว"); location.hash = "#/employees"; });
+    await busy(ev.target, async () => { await api.remove("employees", id); if (state.privOk) api.remove("employeePrivate", id).catch((e) => console.warn(e)); state.employees = state.employees.filter((x) => x.id !== id); savedToast("ลบแล้ว"); location.hash = "#/employees"; }, { fail: "ลบไม่สำเร็จ" });
   });
 }
 
@@ -2667,13 +2879,14 @@ function viewSettings() {
         <div style="display:flex;gap:1rem;align-items:center;flex-wrap:wrap">
           <img id="iconPrev" src="${esc(icon || "icons/icon-192.png")}" width="72" height="72" alt="ไอคอน" style="border-radius:16px;border:1px solid var(--line2)">
           <div style="display:grid;gap:.5rem">
-            <input type="file" id="iconFile" accept="image/*">
+            <input type="file" id="iconFile" aria-label="เลือกรูปไอคอน" accept="image/*">
             <label class="small">สีพื้นหลัง (ใช้เมื่อรูปมีส่วนโปร่งใส) <input type="color" id="iconBg" value="${esc(iconBg)}"></label>
             <label class="small">ชื่อใต้ไอคอน <input type="text" id="appName" maxlength="14" value="${esc(appName)}" placeholder="MTVSCHEM"></label>
             <div><button type="button" class="btn sm" id="iconReset">ใช้ไอคอนเริ่มต้น</button> <span class="muted small" id="iconMsg"></span></div>
           </div>
         </div>
       </div>
+      <div class="panel" id="privPanel"><h2>ข้อมูลที่ช่างไม่ควรเห็น</h2><div id="privBox" class="small muted">กำลังตรวจ…</div></div>
       <div class="panel"><h2>เลเวลพนักงาน</h2>
         <p class="muted small">ระบบเก็บยอดวันออกงานของงานที่เก่ากว่า 1 ปีไว้ เพื่อให้หน้าพนักงานแสดงเลเวลได้โดยไม่ต้องโหลดงานเก่าทุกครั้ง (ช่วยประหยัดโควตา Firebase)${state.xpBase ? `<br>คำนวณล่าสุด: ${esc(fmtDate((state.xpBase.updatedAt || "").slice(0, 10)))} · นับงานก่อน ${esc(fmtDate(state.xpBase.cutoff))}` : "<br>ยังไม่เคยคำนวณ — จะคำนวณอัตโนมัติเมื่อแอดมินเปิดหน้าพนักงานครั้งแรก"}</p>
         <button type="button" class="btn" id="rebaseBtn">คำนวณยอดเลเวลของงานเก่าใหม่</button>
@@ -2716,6 +2929,7 @@ function viewSettings() {
       if (!(await confirmBox("คืนรายการทั้งหมดเป็นค่าเริ่มต้น? (ต้องกดบันทึกอีกครั้งจึงจะมีผลจริง)", "คืนค่า"))) return;
       sts = DEFAULT_STATUSES.map((s) => ({ ...s })); types = DEFAULT_JOB_TYPES.map((t) => ({ ...t })); snips = [...DEFAULT_SNIPPETS]; wash = [...DEFAULT_WASH_ITEMS]; chems = []; draw();
     };
+    drawPrivBox();
     $$("#setSave, #setSave2").forEach((b) => (b.onclick = () => save(b)));
   }
   async function save(btn) {
@@ -2733,10 +2947,81 @@ function viewSettings() {
       const data = { statuses: stv, jobTypes: ty, snippets: sn, washItems: wn, chemicals: cn, legacyTypes: legacy, icon, iconSize, iconBg, appName: appName.trim(), updatedAt: new Date().toISOString(), updatedBy: state.user.name };
       await api.set("settings", "lists", data);
       state.settings = { id: "lists", ...data }; applySettings(state.settings); applyAppIcon(state.settings);
-      toast("บันทึกการตั้งค่าแล้ว"); location.hash = "#/users";
+      savedToast("บันทึกการตั้งค่าแล้ว"); location.hash = "#/users";
     });
   }
   draw();
+}
+
+/* ย้ายเบอร์โทร/อีเมล/ใบรับรอง และต้นทุนงานของเดิม ออกจากเอกสารที่ช่างอ่านได้ (ทำครั้งเดียว กดซ้ำได้) */
+const legacyEmps = () => empBase.filter((e) => PRIV_FIELDS.some((k) => k in e));
+const legacyCosts = () => state.jobs.filter((j) => "estCost" in j);
+function drawPrivBox() {
+  const box = $("#privBox"); if (!box) return;
+  if (!state.privOk) { box.innerHTML = `ยังใช้ที่เก็บแบบเดิม: เผยแพร่ไฟล์ <b>firestore.rules</b> ล่าสุดใน Firebase Console แล้วเปิดหน้านี้ใหม่ เพื่อแยกเบอร์โทร อีเมล ใบรับรอง และต้นทุนงาน ไม่ให้บัญชีช่างอ่านได้`; return; }
+  const ne = legacyEmps().length;
+  box.innerHTML = `เบอร์โทร อีเมล ใบรับรอง และต้นทุนงาน เก็บแยกไว้ให้เฉพาะแอดมินและหัวหน้างานอ่านได้ · พนักงานที่ยังไม่ย้าย <b>${ne}</b> คน<br>งานเก่าที่มีต้นทุน: ระบบจะตรวจให้เมื่อกดปุ่ม
+    <div style="margin:.6rem 0"><button type="button" class="btn" id="privGo">ย้ายข้อมูลเดิม</button></div><p id="privProg" role="status"></p>`;
+  $("#privGo").onclick = async () => {
+    if (navigator.onLine === false) return toast("ต้องมีอินเทอร์เน็ตจึงจะย้ายข้อมูลได้", "error");
+    if (!(await confirmBox("ระบบจะดาวน์โหลดไฟล์สำรองให้ก่อน แล้วย้ายข้อมูลไปที่เก็บใหม่ ระหว่างนี้อย่าปิดหน้าเว็บ", "เริ่มย้าย"))) return;
+    const b = $("#privGo"), prog = $("#privProg"); b.disabled = true;
+    try {
+      prog.textContent = "กำลังสำรองข้อมูล…";
+      await ensureFullJobs();
+      downloadJson(await buildBackup(), "mtvschem-before-move");
+      const emps = legacyEmps(), jobs = legacyCosts(), total = emps.length + jobs.length; let n = 0;
+      // เขียนที่ใหม่ให้สำเร็จก่อน แล้วค่อยลบจากที่เดิม · ค่าที่ย้ายไปแล้วไม่ถูกทับด้วยค่าเก่า
+      for (const e of emps) {
+        const old = pickKeys(e, PRIV_FIELDS), have = empPriv.get(e.id) || {};
+        await api.merge("employeePrivate", e.id, { ...old, ...pickKeys(have, PRIV_FIELDS) });
+        if (api.lastQueued()) throw new Error("สัญญาณขาดระหว่างย้าย กดย้ายอีกครั้งเมื่อมีสัญญาณ");
+        await api.dropFields("employees", e.id, Object.keys(old));
+        prog.textContent = `กำลังย้าย… ${++n}/${total}`;
+      }
+      for (const j of jobs) {
+        const have = await api.get("jobCosts", j.id);
+        if (!have && j.estCost != null) await api.set("jobCosts", j.id, { estCost: j.estCost, updatedAt: new Date().toISOString(), updatedBy: state.user.name });
+        if (api.lastQueued()) throw new Error("สัญญาณขาดระหว่างย้าย กดย้ายอีกครั้งเมื่อมีสัญญาณ");
+        await api.dropFields("jobs", j.id, ["estCost"]);
+        prog.textContent = `กำลังย้าย… ${++n}/${total}`;
+      }
+      costCache.clear();
+      audit("restore", "", `ย้ายข้อมูลส่วนตัว ${emps.length} คน / ต้นทุน ${jobs.length} งาน ไปที่เก็บแยก`, []);
+      prog.textContent = total ? `ย้ายเสร็จแล้ว: พนักงาน ${emps.length} คน · ต้นทุน ${jobs.length} งาน` : "ไม่มีข้อมูลที่ต้องย้ายแล้ว";
+    } catch (ex) { console.error(ex); prog.textContent = `หยุดกลางคัน: ${errText(ex)} (ข้อมูลไม่หาย กดย้ายอีกครั้งเพื่อทำต่อ)`; }
+    b.disabled = false;
+  };
+}
+// สำรองข้อมูลทั้งระบบเป็นไฟล์ JSON ลงเครื่อง (ไม่มีรหัสผ่าน — รหัสผ่านอยู่ที่ระบบล็อกอินของ Firebase ไม่ได้อยู่ในข้อมูลนี้)
+async function buildBackup() {
+  await ensureFullJobs();
+  const users = await api.list("users");
+  const costs = state.privOk ? await api.list("jobCosts") : [];
+  let logs = [];
+  try { logs = await api.logs({ max: 1000 }); } catch (e) { console.warn("backup: logs skipped", e); }
+  return {
+    app: "mtvschem-sch", version: 2, exportedAt: new Date().toISOString(), exportedBy: state.user.name,
+    counts: { jobs: state.jobs.length, jobCosts: costs.length, employees: state.employees.length, announcements: state.announcements.length, users: users.length, auditLogs: logs.length },
+    jobs: state.jobs, jobCosts: costs, employees: state.employees, announcements: state.announcements,
+    settings: [state.settings, state.xpBase].filter(Boolean),
+    users: users.map(({ password, ...u }) => u), auditLogs: logs,   // ตัดรหัสผ่าน (มีเฉพาะโหมดทดลอง) ออก
+  };
+}
+function downloadJson(data, prefix) {
+  const d = new Date(), name = `${prefix}-${isoOf(d)}-${pad(d.getHours())}${pad(d.getMinutes())}.json`;
+  const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 1)], { type: "application/json" }));
+  const a = Object.assign(document.createElement("a"), { href: url, download: name });
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+  return name;
+}
+// ตั้งรหัสผ่านใหม่ให้ผู้ใช้ (แอดมิน) ผ่าน apps-script/notify.gs
+async function resetPassword(uid, password) {
+  if (MODE === "demo") return api.setPassword(uid, password);
+  const res = await fetch(NOTIFY_URL, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ action: "resetPassword", idToken: await api.getIdToken(), uid, password }), redirect: "follow" });
+  const r = await res.json();
+  if (!r.ok) throw new Error(r.error === "bad job" ? "ยังไม่ได้อัปเดต Apps Script (notify.gs) เป็นเวอร์ชันล่าสุด" : r.error === "unauthorized" ? "บัญชีนี้ไม่มีสิทธิ์" : r.error || "ไม่ทราบสาเหตุ");
 }
 
 async function viewUsers() {
@@ -2744,10 +3029,11 @@ async function viewUsers() {
   view.innerHTML = `<div class="empty">กำลังโหลด…</div>`;
   let users;
   try { users = await api.list("users"); } catch (e) { view.innerHTML = `<div class="panel empty">โหลดรายชื่อผู้ใช้ไม่สำเร็จ (${esc(e.code || e.message)})</div>`; return; }
+  usersCache = users;
   users.sort((a, b) => (a.username || "").localeCompare(b.username || ""));
   const empName = (id) => findEmp(id)?.name || "";
   view.innerHTML = `
-    <div class="page-head"><h1>ผู้ใช้งานระบบ</h1><div><a class="btn" href="#/settings">ตั้งค่ารายการ</a> <a class="btn" href="#/audit">บันทึกกิจกรรม</a> <button type="button" class="btn" id="backupBtn">สำรองข้อมูล</button> <button type="button" class="btn" id="restoreBtn">กู้คืนจากไฟล์</button><input type="file" id="restoreFile" accept=".json,application/json" hidden> <a class="btn" href="#/import">นำเข้าข้อมูลเก่า</a> <button class="btn primary" id="uAdd">+ เพิ่มผู้ใช้</button></div></div>
+    <div class="page-head"><h1>ผู้ใช้งานระบบ</h1><div class="actions"><a class="btn" href="#/settings">ตั้งค่ารายการ</a> <a class="btn" href="#/audit">บันทึกกิจกรรม</a> <button type="button" class="btn" id="backupBtn">สำรองข้อมูล</button> <button type="button" class="btn" id="restoreBtn">กู้คืนจากไฟล์</button><input type="file" id="restoreFile" accept=".json,application/json" hidden> <a class="btn" href="#/import">นำเข้าข้อมูลเก่า</a> <button class="btn primary" id="uAdd">+ เพิ่มผู้ใช้</button></div></div>
     <div class="panel">
       ${users.map((u) => `
         <div class="emp-row" style="justify-content:space-between;gap:10px;flex-wrap:wrap">
@@ -2756,36 +3042,14 @@ async function viewUsers() {
           <button class="btn sm" data-edit="${esc(u.id)}">แก้ไข</button>
         </div>`).join("") || `<div class="empty">ยังไม่มีผู้ใช้</div>`}
     </div>
-    <p class="muted" style="margin-top:10px">ลืมรหัสผ่าน: ตั้งรหัสใหม่ได้ที่ Firebase Console → Authentication → Users → เมนูสามจุดของผู้ใช้ → Reset password</p>`;
-  // สำรองข้อมูลทั้งระบบเป็นไฟล์ JSON ลงเครื่อง (ไม่มีรหัสผ่าน — รหัสผ่านอยู่ที่ระบบล็อกอินของ Firebase ไม่ได้อยู่ในข้อมูลนี้)
-  const buildBackup = async () => {
-    await ensureFullJobs();
-    let logs = [];
-    try { logs = await api.logs({ max: 1000 }); } catch (e) { console.warn("backup: logs skipped", e); }
-    return {
-      app: "mtvschem-sch", version: 1, exportedAt: new Date().toISOString(), exportedBy: state.user.name,
-      counts: { jobs: state.jobs.length, employees: state.employees.length, announcements: state.announcements.length, users: users.length, auditLogs: logs.length },
-      jobs: state.jobs, employees: state.employees, announcements: state.announcements,
-      settings: [state.settings, state.xpBase].filter(Boolean),
-      users: users.map(({ password, ...u }) => u), auditLogs: logs,
-    };
-  };
-  const downloadJson = (data, prefix) => {
-    const d = new Date(), pad2 = (n) => String(n).padStart(2, "0");
-    const name = `${prefix}-${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}-${pad2(d.getHours())}${pad2(d.getMinutes())}.json`;
-    const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 1)], { type: "application/json" }));
-    const a = Object.assign(document.createElement("a"), { href: url, download: name });
-    document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 10000);
-    return name;
-  };
+    <p class="muted" style="margin-top:10px">ผู้ใช้ลืมรหัสผ่าน: กด แก้ไข ที่ชื่อผู้ใช้ แล้วเลือก "ตั้งรหัสผ่านใหม่"</p>`;
   $("#backupBtn").onclick = (ev) => busy(ev.target, async () => {
     toast("กำลังรวบรวมข้อมูล…");
     const data = await buildBackup();
     const name = downloadJson(data, "mtvschem-backup");
     audit("backup", "", `สำรองข้อมูล ${data.counts.jobs} งาน / ${data.counts.employees} พนักงาน`, []);
     toast(`สำรองข้อมูลแล้ว: ${name}`);
-  });
+  }, { fail: "สำรองข้อมูลไม่สำเร็จ" });
   // กู้คืนจากไฟล์สำรอง: เขียนเอกสารกลับตามไอดีเดิม (แก้ที่ถูกแก้ผิดกลับ + สร้างงานที่ถูกลบกลับมา) ไม่ลบข้อมูลที่ไม่อยู่ในไฟล์
   $("#restoreBtn").onclick = () => $("#restoreFile").click();
   $("#restoreFile").onchange = async (ev) => {
@@ -2795,7 +3059,7 @@ async function viewUsers() {
     try { data = JSON.parse(await file.text()); } catch { return toast("อ่านไฟล์ไม่ได้ (ต้องเป็นไฟล์ที่สำรองจากระบบนี้)", "error"); }
     if (data?.app !== "mtvschem-sch" || !Array.isArray(data.jobs) || !Array.isArray(data.employees)) return toast("ไฟล์นี้ไม่ใช่ไฟล์สำรองของระบบนี้", "error");
     const groups = [
-      ["jobs", "งาน", data.jobs, "jobs"], ["employees", "พนักงาน", data.employees, "employees"],
+      ["jobs", "งาน", data.jobs, "jobs"], ["jobCosts", "ต้นทุนงาน", state.privOk ? data.jobCosts || [] : [], "jobCosts"], ["employees", "พนักงาน", data.employees, "employees"],
       ["announcements", "ประกาศ", data.announcements || [], "announcements"], ["settings", "ตั้งค่ารายการ/ยอดเลเวล", data.settings || [], "settings"],
     ];
     const c = openModal(`<h2>กู้คืนจากไฟล์สำรอง</h2>
@@ -2809,6 +3073,7 @@ async function viewUsers() {
     $("[data-ok]", c).onclick = async () => {
       const picked = groups.filter(([k]) => $(`[data-g=${k}]`, c)?.checked);
       if (!picked.length) return toast("ยังไม่ได้เลือกรายการ", "error");
+      if (navigator.onLine === false) return toast("ต้องมีอินเทอร์เน็ตจึงจะกู้คืนได้", "error");
       const total = picked.reduce((n, g) => n + g[2].length, 0);
       if (!(await confirmBox(`กู้คืน ${total} รายการจากไฟล์นี้? ข้อมูลที่ไอดีตรงกันจะถูกเขียนทับ`, "กู้คืน"))) return;
       // หน้าต่างยืนยันใช้กล่องเดียวกับหน้าต่างเลือกไฟล์ (ของเดิมถูกแทนที่ไปแล้ว) จึงเปิดหน้าต่างความคืบหน้าใหม่
@@ -2821,7 +3086,7 @@ async function viewUsers() {
         downloadJson(await buildBackup(), "mtvschem-before-restore");
         for (const [, label, arr, col] of picked) {
           for (let i = 0; i < arr.length; i += 8) {
-            await Promise.all(arr.slice(i, i + 8).map(async ({ id, ...rest }) => { if (id) await api.set(col, id, rest); n++; }));
+            await Promise.all(arr.slice(i, i + 8).map(async ({ id, ...rest }) => { if (id) await restoreDoc(col, id, rest); n++; }));
             prog.textContent = `กำลังกู้คืน${label}… ${n}/${total}`;
           }
         }
@@ -2834,6 +3099,15 @@ async function viewUsers() {
       } finally { acts.hidden = false; }
     };
   };
+  // พนักงาน: แยกข้อมูลส่วนตัวไปที่เก็บใหม่ถ้าเปิดใช้แล้ว
+  async function restoreDoc(col, id, rest) {
+    if (col === "employees" && state.privOk) {
+      await api.merge("employeePrivate", id, pickKeys(rest, PRIV_FIELDS));
+      rest = Object.fromEntries(Object.entries(rest).filter(([k]) => !PRIV_FIELDS.includes(k)));
+    }
+    await api.set(col, id, rest);
+    if (col === "jobCosts" || col === "jobs") costCache.delete(id);
+  }
   const roleOpts = (sel) => Object.entries(ROLES).map(([k, v]) => opt(k, v, sel)).join("");
   const empOpts = (sel) => `<option value="">— ไม่ผูกกับพนักงาน —</option>` + activeEmps().map((e) => opt(e.id, e.name, sel)).join("");
   function form(u) {
@@ -2844,12 +3118,13 @@ async function viewUsers() {
         ${isNew ? `<label>รหัสผ่าน (อย่างน้อย 6 ตัว)<input name="password" type="text" required minlength="6" autocomplete="off"></label>` : ""}
         <label>ชื่อที่แสดง<input name="name" value="${esc(u?.name || "")}" required></label>
         <label>สิทธิ์ (role)<select name="role" ${self ? "disabled" : ""}>${roleOpts(u?.role || "staff")}</select></label>
-        <label>ผูกกับพนักงาน (สำหรับ role ช่าง)<select name="employeeId">${empOpts(u?.employeeId)}</select></label>
-        ${isNew || self ? "" : `<label class="chk"><input type="checkbox" name="active" ${u.active === false ? "" : "checked"}> เปิดใช้งานบัญชี</label>`}
-        <div class="muted" style="font-size:.85rem">แอดมิน = ทุกอย่าง · หัวหน้างาน = กรอก/แก้แผนงาน · ช่าง = ดู และบันทึก Report ของตัวเอง</div>
+        <label>ผูกกับพนักงาน (ใช้กับตัวกรอง "งานของฉัน")<select name="employeeId">${empOpts(u?.employeeId)}</select></label>
+        ${isNew || self ? "" : `<label class="chk"><input type="checkbox" name="active" ${u.active === false ? "" : "checked"}> เปิดใช้งานบัญชี</label><button type="button" class="btn" id="uReset">ตั้งรหัสผ่านใหม่</button>`}
+        <div class="muted" style="font-size:.85rem">แอดมิน = ทุกอย่าง · หัวหน้างาน = กรอก/แก้แผนงาน · ช่าง = ดูแผนงานอย่างเดียว</div>
         <div class="form-actions"><button type="button" class="btn ghost" data-x>ยกเลิก</button><button class="btn primary" type="submit">บันทึก</button></div>
       </form>`);
     $("[data-x]", c).onclick = closeModal;
+    $("#uReset", c)?.addEventListener("click", () => resetForm(u));
     $("#uForm", c).onsubmit = (ev) => {
       ev.preventDefault();
       const f = ev.target, btn = $("button[type=submit]", f);
@@ -2859,8 +3134,23 @@ async function viewUsers() {
           if (isNew) await api.createUser(f.username.value.trim().toLowerCase(), f.password.value, profile);
           else await api.update("users", u.id, { ...profile, ...(f.active ? { active: f.active.checked } : {}) });
         } catch (e) { toast("ไม่สำเร็จ: " + userErr(e), "error"); return; }
-        closeModal(); toast("บันทึกแล้ว"); viewUsers();
+        closeModal(); savedToast("บันทึกแล้ว"); usersCache = plannerList = null; viewUsers();
       });
+    };
+  }
+  function resetForm(u) {
+    const c = openModal(`<h2>ตั้งรหัสผ่านใหม่</h2><p>${esc(u.name || "-")} <span class="muted">(${esc(u.username || u.id)})</span></p>
+      <form id="rpForm" class="jf"><label>รหัสผ่านใหม่ (อย่างน้อย 6 ตัว)<input name="pw" type="text" required minlength="6" maxlength="60" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
+        <p class="muted small">แจ้งรหัสนี้ให้ผู้ใช้โดยตรง และให้เปลี่ยนเองหลังเข้าระบบ · เครื่องที่ล็อกอินค้างไว้จะต้องล็อกอินใหม่</p>
+        <div class="form-actions"><button type="button" class="btn ghost" data-x>ยกเลิก</button><button class="btn primary" type="submit">ตั้งรหัสผ่าน</button></div></form>`);
+    $("[data-x]", c).onclick = closeModal;
+    $("#rpForm", c).onsubmit = (ev) => {
+      ev.preventDefault();
+      busy($("button[type=submit]", c), async () => {
+        await resetPassword(u.id, ev.target.pw.value);
+        audit("password", "", `ตั้งรหัสผ่านใหม่ให้ ${u.name || u.username}`, []);
+        closeModal(); toast("ตั้งรหัสผ่านใหม่แล้ว");
+      }, { fail: "ตั้งรหัสผ่านไม่สำเร็จ" });
     };
   }
   $("#uAdd").onclick = () => form(null);
@@ -2893,7 +3183,7 @@ function viewImport() {
     <div class="panel">
       <p>เลือกไฟล์ <b>mtvschem-import.json</b> (ไฟล์ที่ได้จากการแปลง Excel เดิม) ระบบจะแสดงสรุปก่อน แล้วค่อยกดนำเข้า</p>
       <p class="muted">นำเข้าซ้ำได้ปลอดภัย — งานที่เคยนำเข้าแล้วจะถูกข้าม ไม่เพิ่มซ้ำ</p>
-      <input type="file" id="impFile" accept=".json,application/json">
+      <input type="file" id="impFile" aria-label="เลือกไฟล์นำเข้า" accept=".json,application/json">
       <div id="impOut" style="margin-top:14px"></div>
     </div>`;
   const out = $("#impOut");
@@ -2926,8 +3216,8 @@ function viewImport() {
       try {
         tick();
         await pool(newEmps, async (e) => {
-          const item = await api.add("employees", { name: nameKey(e.name), empCode: e.empCode || "", team: e.team || "", phone: e.phone || "", email: "", photoUrl: "", active: e.active !== false, trainings: {} });
-          have.set(nameKey(e.name), item.id);
+          const nid = await saveEmp(null, { name: nameKey(e.name), empCode: e.empCode || "", team: e.team || "", phone: e.phone || "", email: "", photoUrl: "", active: e.active !== false, trainings: {} });
+          have.set(nameKey(e.name), nid);
         });
         const stamp = new Date().toISOString();
         await pool(newJobs, async (j) => {
@@ -2962,14 +3252,14 @@ function viewTrainings() {
     <div class="page-head"><h1>สถานะการอบรม</h1>${editable ? `<span class="muted small">คลิกที่ช่องเพื่อแก้ไข</span>` : ""}</div>
     ${expiring.length ? `<div class="alert" style="margin:0 0 1rem"><b>ใบรับรองหมดอายุ / ใกล้หมดอายุ (60 วัน):</b><br>
       ${expiring.map(({ e, c, left, t }) => `${esc(e.name)} — ${esc(c.name)} (${left < 0 ? "หมดแล้ว" : "เหลือ " + left + " วัน"}, ${fmtDate(t.expireDate)})`).join("<br>")}</div>` : ""}
-    <div class="table-wrap"><table class="tr">
+    <div class="table-wrap" tabindex="0" role="region" aria-label="ตารางสถานะการอบรม"><table class="tr">
       <thead><tr><th>รายชื่อพนักงาน</th>${COURSES.map((c) => `<th>${esc(c.name)}</th>`).join("")}</tr></thead>
       <tbody>${emps.map((e) => `<tr><th><a href="#/employee/${esc(e.id)}">${esc(e.name)}</a></th>${COURSES.map((c) =>
-        `<td class="cell ${editable ? "editable" : ""}" data-e="${esc(e.id)}" data-c="${c.key}">${trainingCell(e.trainings?.[c.key])}</td>`).join("")}</tr>`).join("")}</tbody>
+        `<td class="cell ${editable ? "editable" : ""}" data-e="${esc(e.id)}" data-c="${c.key}">${editable ? `<button type="button" class="cell-btn"><span class="sr-only">แก้ไข ${esc(c.name)} ของ ${esc(e.name)}: </span>${trainingCell(e.trainings?.[c.key])}</button>` : trainingCell(e.trainings?.[c.key])}</td>`).join("")}</tr>`).join("")}</tbody>
       <tfoot><tr><th>ผ่าน (ยังไม่หมดอายุ)</th>${COURSES.map((c) => `<td>${passedCount(c.key)} / ${emps.length}</td>`).join("")}</tr></tfoot>
     </table></div>
     <p class="muted small" style="margin-top:.8rem">${Object.values(TRAINING_STATUS).map((s) => `<span class="t-${s.cls}">${s.icon}</span> ${s.label}`).join(" &nbsp; ")}</p>`;
-  if (editable) $$("td.cell").forEach((td) => (td.onclick = () => trainingForm(td.dataset.e, td.dataset.c)));
+  if (editable) $$("td.cell").forEach((td) => ($("button", td).onclick = () => trainingForm(td.dataset.e, td.dataset.c)));
 }
 function trainingForm(eid, key) {
   const e = findEmp(eid), course = COURSES.find((c) => c.key === key), t = e.trainings?.[key] || {};
@@ -2986,10 +3276,10 @@ function trainingForm(eid, key) {
   f.addEventListener("submit", async (ev) => {
     ev.preventDefault();
     const val = { status: f.status.value, date: f.date.value, expireDate: f.expireDate.value, note: f.note.value.trim() };
-    const trainings = { ...(e.trainings || {}), [key]: val };
+    const cur = findEmp(eid) || e, trainings = { ...(cur.trainings || {}), [key]: val };   // ใช้ข้อมูลล่าสุด ไม่ทับหลักสูตรอื่นที่เพิ่งถูกแก้
     await busy($("button.primary", f), async () => {
-      await api.update("employees", eid, { trainings });
-      e.trainings = trainings; closeModal(); toast("บันทึกแล้ว"); viewTrainings();
+      await saveEmp(eid, { trainings });
+      cur.trainings = trainings; closeModal(); savedToast("บันทึกแล้ว"); viewTrainings();
     });
   });
 }

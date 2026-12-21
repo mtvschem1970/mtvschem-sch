@@ -37,6 +37,17 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
 
+    // ข้อมูลส่วนตัวพนักงาน (เบอร์โทร อีเมล ใบรับรอง/ใบรับรองแพทย์) — ช่างอ่านไม่ได้
+    match /employeePrivate/{empId} {
+      allow read: if isEditor();
+      allow write: if isAdmin();
+    }
+
+    // ต้นทุนงาน — ช่างอ่านไม่ได้
+    match /jobCosts/{jobId} {
+      allow read, write: if isEditor();
+    }
+
     match /announcements/{annId} {
       allow read: if isMember();
       allow write: if isEditor();

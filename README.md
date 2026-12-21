@@ -7,9 +7,11 @@ index.html          หน้าเว็บ (ล็อกอิน + แอป)
 css/style.css       หน้าตา
 js/config.js        ← ใส่ค่า Firebase ตรงนี้
 js/constants.js     จังหวัด, ประเภทงาน+สี, ทีม, หลักสูตรอบรม
+js/dates.js         คำนวณวันที่/จำนวนวัน (มีชุดทดสอบ)
 js/data.js          ชั้นข้อมูล (โหมดทดลอง / Firebase)
 js/app.js           หน้าจอทั้งหมด
 firestore.rules     กฎความปลอดภัยของฐานข้อมูล
+tests/              ชุดทดสอบอัตโนมัติ
 ```
 
 ## เมนู
@@ -29,7 +31,7 @@ firestore.rules     กฎความปลอดภัยของฐานข
 |---|---|
 | `admin` | ทุกอย่าง รวมถึงพนักงานและสถานะการอบรม |
 | `planner` | สร้าง/แก้/ลบ งานและประกาศ |
-| `staff` | ดูได้ทั้งหมด + บันทึก Report เฉพาะงานที่ตัวเองถูกเลือก |
+| `staff` | ดูแผนงานอย่างเดียว (ปฏิทิน ข้อมูลรวม รายละเอียดงาน) |
 
 ---
 
@@ -71,15 +73,19 @@ npx serve .
    |---|---|---|
    | `role` | string | `admin` / `planner` / `staff` |
    | `name` | string | `นายสมชาย ใจดี` |
-   | `employeeId` | string | (เฉพาะช่าง) ID เอกสารพนักงานใน `employees` — ใช้กำหนดว่าบันทึก Report งานไหนได้ |
+   | `employeeId` | string | (ไม่บังคับ) ID เอกสารพนักงานใน `employees` — ใช้กับตัวกรอง "งานของฉัน" |
 
 > เริ่มจากสร้าง admin ของตัวเอง 1 คน แล้วเข้าเว็บไปเพิ่มพนักงานในหน้า "พนักงาน" ได้เลย
 
 ## โครงสร้างข้อมูลใน Firestore
 
-**jobs**: `title, province, jobType, docNo, startDate (YYYY-MM-DD), endDate, departTime (HH:MM), detail, headcount, employeeIds[], status (planned|in_progress|done|postponed|cancelled), statusReason, gpsLat, gpsLng, actualDays, actualHeadcount, workStart, workEnd, issues, estCost, reportedAt, reportedBy, createdAt, createdBy, updatedAt, updatedBy`
+**jobs**: `title, province, jobType, docNo, startDate (YYYY-MM-DD), endDate, departTime (HH:MM), detail, headcount, employeeIds[], status (planned|in_progress|done|postponed|cancelled), statusReason, gpsLat, gpsLng, actualDays, actualHeadcount, workStart, workEnd, issues, reportedAt, reportedBy, createdAt, createdBy, updatedAt, updatedBy`
 
-**employees**: `name, empCode, team, phone, email, photoUrl, active, trainings{ fire|medical|confined|permitter|supervisor|rescuer|worker|safetyLead: {status, date, expireDate, note} }`
+**jobCosts/{jobId}**: `estCost` (อ่านได้เฉพาะแอดมิน/หัวหน้างาน)
+
+**employees**: `name, empCode, team, photoUrl, active`
+
+**employeePrivate/{empId}** (อ่านได้เฉพาะแอดมิน/หัวหน้างาน): `phone, email, trainings{ fire|medical|confined|permitter|supervisor|rescuer|worker|safetyLead: {status, date, expireDate, note} }`
 
 **announcements**: `title, body, link, imageUrl, pinned, author, createdAt`
 
@@ -93,7 +99,10 @@ npx serve .
 - [ ] ห้ามอัปไฟล์ข้อมูลจริง (CSV/Excel จาก Glide) ขึ้น repo — `.gitignore` กันไว้ให้แล้ว
 - [ ] ปรับค่าเลเวลใน `LEVELS` (js/constants.js) ถ้าต้องการ
 
+## แก้โค้ดแล้วต้องทำ
+- เปลี่ยนเลข `?v=` ใน `index.html` และในบรรทัด `import` ของ `js/app.js`, `js/data.js` ให้ตรงกันทุกจุด เครื่องผู้ใช้จะได้ไฟล์ใหม่ครบชุดทันที
+- รันชุดทดสอบ: `node --test tests/*.test.mjs` (คำนวณวันที่) และ `cd tests && npm install && npx playwright install chromium && npm run smoke` (เปิดแอปจริงในโหมดทดลอง) — GitHub รันให้อัตโนมัติทุกครั้งที่ push
+
 ## ขั้นต่อไป
 - สคริปต์ย้ายข้อมูลจาก Glide (export CSV → นำเข้า Firestore, แปลง `(❌)` เป็น status)
-- หน้าจัดการผู้ใช้ในเว็บ (ตอนนี้เพิ่มผ่าน Console)
-- อัปโหลดรูปหน้างานด้วย Firebase Storage
+- ลดจำนวนปุ่มในหน้ารายละเอียดงานบนมือถือ

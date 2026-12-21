@@ -2,9 +2,9 @@
 // - โหมด firebase : เมื่อกรอก js/config.js แล้ว → Firebase Auth + Cloud Firestore
 // - โหมด demo     : ยังไม่กรอก config → เก็บใน localStorage ของเบราว์เซอร์ (ไว้ทดลองหน้าบ้าน)
 //
-// คอลเลกชันใน Firestore: users, employees, jobs, announcements
+// คอลเลกชันใน Firestore: users, employees, employeePrivate, jobs, jobCosts, announcements, settings, auditLogs
 
-import { firebaseConfig } from "./config.js";
+import { firebaseConfig } from "./config.js?v=2";
 
 const configured = !!(firebaseConfig && firebaseConfig.apiKey && !firebaseConfig.apiKey.startsWith("YOUR_"));
 export const MODE = configured ? "firebase" : "demo";
@@ -26,7 +26,23 @@ async function createFirebaseApi(cfg) {
   let db;
   try { db = fsMod.initializeFirestore(app, { localCache: fsMod.persistentLocalCache({ tabManager: fsMod.persistentMultipleTabManager() }) }); }
   catch (e) { console.warn("local cache unavailable, using memory only", e); db = fsMod.getFirestore(app); }
-  const { collection, getDocs, getDoc, doc, addDoc, setDoc, updateDoc, deleteDoc, onSnapshot, query, where, orderBy, limit, serverTimestamp } = fsMod;
+  const { collection, getDocs, getDoc, doc, addDoc, setDoc, updateDoc, deleteDoc, onSnapshot, query, where, orderBy, limit, serverTimestamp, deleteField } = fsMod;
+
+  /* การเขียนข้อมูล: Firestore ตอบกลับเมื่อเซิร์ฟเวอร์รับแล้วเท่านั้น ถ้าไม่มีเน็ตจะไม่ตอบเลย (แต่เก็บลงเครื่องและส่งให้เองเมื่อมีสัญญาณ)
+     ack() จึงรอสั้น ๆ แล้วถือว่า "เข้าคิวแล้ว" (lastQueued = true) เพื่อไม่ให้หน้าจอค้าง ถ้าเซิร์ฟเวอร์ปฏิเสธทีหลังจะแจ้งผ่าน event mtv-write-failed */
+  let lastQueued = false, waiting = 0, carried = false;
+  const syncCbs = [], emitSync = () => syncCbs.forEach((f) => f(waiting + (carried ? 1 : 0)));
+  function ack(write) {
+    let settled = false;
+    const real = write.then(() => { settled = true; }, (e) => { settled = true; throw e; });
+    const slow = new Promise((r) => setTimeout(() => { if (!settled) r(true); }, navigator.onLine === false ? 400 : 8000));
+    return Promise.race([real.then(() => false), slow]).then((queued) => {
+      lastQueued = queued;
+      if (!queued) return;
+      waiting++; emitSync();
+      real.then(() => { waiting--; emitSync(); }, (e) => { waiting--; emitSync(); window.dispatchEvent(new CustomEvent("mtv-write-failed", { detail: e })); });
+    });
+  }
 
   // แจ้งเตือนบนมือถือ: ลงทะเบียนเครื่องนี้ แล้วเก็บ token ไว้ที่บัญชีตัวเอง (users/{uid}.fcmTokens)
   const TOKEN_KEY = "mtvschem_fcm_token";
@@ -44,12 +60,19 @@ async function createFirebaseApi(cfg) {
   async function dropPushToken() {
     const token = localStorage.getItem(TOKEN_KEY);
     if (!token || !auth.currentUser) return;
-    try { await updateDoc(doc(db, "users", auth.currentUser.uid), { fcmTokens: fsMod.arrayRemove(token) }); } catch (e) { console.warn(e); }
+    try { await Promise.race([updateDoc(doc(db, "users", auth.currentUser.uid), { fcmTokens: fsMod.arrayRemove(token) }), new Promise((r) => setTimeout(r, 3000))]); } catch (e) { console.warn(e); }
     localStorage.removeItem(TOKEN_KEY);
   }
 
   return {
     enablePush,
+    lastQueued: () => lastQueued,           // การบันทึกครั้งล่าสุดยังรอส่งอยู่หรือไม่
+    onSync(cb) {                            // cb(จำนวนรายการที่รอส่ง)
+      syncCbs.push(cb);
+      carried = true;                       // รายการค้างส่งจากรอบก่อน (ถ้ามี)
+      fsMod.waitForPendingWrites(db).catch(() => {}).then(() => { carried = false; emitSync(); });
+    },
+    hasPending: () => Promise.race([fsMod.waitForPendingWrites(db).then(() => false, () => false), new Promise((r) => setTimeout(() => r(true), 1500))]),
     // cb(user|null, errorMessage?, retry?) — retry = อ่านสิทธิ์ไม่ได้เพราะการเชื่อมต่อ ยังล็อกอินอยู่ ให้ลองใหม่
     onAuthChange(cb) {
       authMod.onAuthStateChanged(auth, async (u) => {
@@ -89,11 +112,15 @@ async function createFirebaseApi(cfg) {
     async createUser(username, password, profile) {
       const res = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:signUp?key=${encodeURIComponent(cfg.apiKey)}`, {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: username + "@mtvschem.local", password, returnSecureToken: false }),
+        body: JSON.stringify({ email: username + "@mtvschem.local", password, returnSecureToken: true }),
       });
       const j = await res.json();
       if (!res.ok) { const e = new Error(j.error?.message || "signup failed"); e.code = j.error?.message || "signup-failed"; throw e; }
-      await setDoc(doc(db, "users", j.localId), { ...profile, username, active: true });
+      try { await setDoc(doc(db, "users", j.localId), { ...profile, username, active: true }); }
+      catch (e) {   // บันทึกสิทธิ์ไม่สำเร็จ → ลบบัญชีที่เพิ่งสร้าง ไม่ให้ชื่อผู้ใช้ค้างจนสร้างใหม่ไม่ได้
+        await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:delete?key=${encodeURIComponent(cfg.apiKey)}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ idToken: j.idToken }) }).catch(() => {});
+        throw e;
+      }
       return { id: j.localId, ...profile, username, active: true };
     },
     // เปลี่ยนรหัสผ่านของตัวเอง (ต้องยืนยันรหัสเดิมก่อน)
@@ -114,11 +141,15 @@ async function createFirebaseApi(cfg) {
       return onSnapshot(q, (snap) => cb(snap.docs.map((d) => ({ id: d.id, ...d.data() }))), (e) => onErr && onErr(e));
     },
     async add(col, data) {
-      const ref = await addDoc(collection(db, col), data);
+      const ref = doc(collection(db, col));
+      await ack(setDoc(ref, data));
       return { id: ref.id, ...data };
     },
-    update: (col, id, data) => updateDoc(doc(db, col, id), data),
-    set: (col, id, data) => setDoc(doc(db, col, id), data),
+    async get(col, id) { const s = await getDoc(doc(db, col, id)); return s.exists() ? { id: s.id, ...s.data() } : null; },
+    update: (col, id, data) => ack(updateDoc(doc(db, col, id), data)),
+    set: (col, id, data) => ack(setDoc(doc(db, col, id), data)),
+    merge: (col, id, data) => ack(setDoc(doc(db, col, id), data, { merge: true })),
+    dropFields: (col, id, fields) => ack(updateDoc(doc(db, col, id), Object.fromEntries(fields.map((f) => [f, deleteField()])))),
     // บันทึกกิจกรรม (เขียนเพิ่มอย่างเดียว อ่านได้เฉพาะแอดมิน — ดู firestore.rules)
     log: (data) => addDoc(collection(db, "auditLogs"), { ...data, uid: auth.currentUser.uid, at: serverTimestamp() }),
     async logs({ jobId, max = 200 } = {}) {
@@ -126,7 +157,7 @@ async function createFirebaseApi(cfg) {
       const snap = await getDocs(jobId ? query(ref, where("jobId", "==", jobId)) : query(ref, orderBy("at", "desc"), limit(max)));
       return snap.docs.map((d) => { const x = d.data(); return { id: d.id, ...x, at: x.at?.toDate ? x.at.toDate().toISOString() : "" }; }).sort((a, b) => b.at.localeCompare(a.at));
     },
-    remove: (col, id) => deleteDoc(doc(db, col, id)),
+    remove: (col, id) => ack(deleteDoc(doc(db, col, id))),
   };
 }
 
@@ -161,7 +192,7 @@ function createDemoApi() {
   window.addEventListener("storage", (ev) => {
     if (ev.key !== KEY) return;
     try { db = JSON.parse(ev.newValue) || db; } catch { return; }
-    ["jobs", "employees", "announcements", "settings"].forEach(notify);
+    ["jobs", "employees", "employeePrivate", "announcements", "settings"].forEach(notify);
   });
   const later = (v) => new Promise((r) => setTimeout(() => r(v === undefined ? v : structuredClone(v)), 80));
   function current() {
@@ -172,6 +203,7 @@ function createDemoApi() {
 
   return {
     demoUsers: USERS.map(({ email, role }) => ({ email, role })),
+    lastQueued: () => false, onSync() {}, hasPending: async () => false,
     onAuthChange(cb) { listeners.push(cb); setTimeout(() => cb(current())); },
     async login(email, pw) {
       const key = email.trim().toLowerCase();
@@ -198,6 +230,10 @@ function createDemoApi() {
       if (!u || u.password !== current) { const e = new Error("wrong"); e.code = "auth/invalid-credential"; throw e; }
       u.password = next; save();
     },
+    async setPassword(uid, next) { const u = db.users.find((x) => x.id === uid); if (!u) throw new Error("not found"); u.password = next; save(); return later(); },
+    async get(col, id) { return later((db[col] || []).find((x) => x.id === id) || null); },
+    async merge(col, id, data) { const arr = (db[col] ||= []), it = arr.find((x) => x.id === id); if (it) Object.assign(it, data); else arr.push({ id, ...data }); save(); notify(col); return later(); },
+    async dropFields(col, id, fields) { const it = (db[col] || []).find((x) => x.id === id); if (it) fields.forEach((f) => delete it[f]); save(); notify(col); return later(); },
     list: (col) => later(db[col] || []),
     async log(data) { const u = current(); (db.auditLogs ||= []).push({ id: crypto.randomUUID().slice(0, 12), ...data, uid: u?.uid || "demo", at: new Date().toISOString() }); save(); return later(); },
     async logs({ jobId, max = 200 } = {}) {
