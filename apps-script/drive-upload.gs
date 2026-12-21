@@ -1,6 +1,6 @@
 // MTVSCHEM SCH - รับรูปจากหน้าเว็บแล้วเก็บลง Google Drive ของเจ้าของสคริปต์
 // ติดตั้ง: script.google.com -> โปรเจกต์ใหม่ -> วางโค้ดนี้ -> Deploy > New deployment > Web app
-//          Execute as: Me | Who has access: Anyone  (ใครจะอัปโหลดได้ ต้องล็อกอินระบบและมีสิทธิ์ใน users/{uid} ตามที่ตรวจในโค้ดด้านล่าง)
+//          Execute as: Me | Who has access: Anyone  (ใครจะอัปโหลดได้ ต้องล็อกอินระบบและเป็นแอดมินหรือหัวหน้างาน ตามที่ตรวจในโค้ดด้านล่าง)
 // โฟลเดอร์หลัก: "รวมรูปงานภายนอก" > โฟลเดอร์ย่อย "<ชื่องาน> <วันที่เริ่มงาน>"
 
 var ROOT_NAME = 'รวมรูปงานภายนอก';
@@ -28,11 +28,11 @@ function doGet() { return out_({ ok: true, service: 'mtvschem-drive-upload' }); 
 
 function out_(o) { return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); }
 
-// ตรวจว่า idToken เป็นของผู้ใช้ Firebase จริง และมีเอกสารสิทธิ์ใน users/{uid} (role) ที่ยังเปิดใช้งาน
+// ตรวจว่า idToken เป็นของผู้ใช้ Firebase จริง และเป็นแอดมินหรือหัวหน้างานที่ยังเปิดใช้งาน (users/{uid}.role)
 function verifyUser_(idToken) {
   if (!idToken) return null;
   var cache = CacheService.getScriptCache();
-  var key = 'u' + Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, idToken));
+  var key = 'e' + Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, idToken));
   var hit = cache.get(key);
   if (hit) return hit;
   var r = UrlFetchApp.fetch('https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=' + FIREBASE_API_KEY, {
@@ -47,7 +47,7 @@ function verifyUser_(idToken) {
   });
   if (d.getResponseCode() !== 200) return null;
   var f = JSON.parse(d.getContentText()).fields || {};
-  if (!f.role || !f.role.stringValue) return null;
+  if (!f.role || ['admin', 'planner'].indexOf(f.role.stringValue) < 0) return null;
   if (f.active && f.active.booleanValue === false) return null;
   cache.put(key, uid, 300);
   return uid;

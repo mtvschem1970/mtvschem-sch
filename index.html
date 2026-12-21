@@ -21,6 +21,20 @@
 </head>
 <body>
   <div id="boot" class="boot">กำลังโหลด…</div>
+  <script>
+    // โหลดระบบไม่สำเร็จ/ช้าผิดปกติ: แจ้งผู้ใช้พร้อมปุ่มลองใหม่ แทนการค้างที่ "กำลังโหลด…" (js/data.js และ js/app.js เรียกใช้ด้วย)
+    function bootFail(msg) {
+      var b = document.getElementById("boot");
+      b.hidden = false;
+      b.innerHTML = '<div class="boot-msg" role="alert"><p></p><button type="button" class="btn primary big">ลองใหม่</button></div>';
+      b.querySelector("p").textContent = msg || "เชื่อมต่อระบบไม่ได้ กรุณาตรวจสอบอินเทอร์เน็ตแล้วลองใหม่";
+      b.querySelector("button").onclick = function () { location.reload(); };
+    }
+    setTimeout(function () {
+      var b = document.getElementById("boot");
+      if (!b.hidden && !b.querySelector("button")) bootFail("อินเทอร์เน็ตช้า ยังโหลดไม่เสร็จ รออีกสักครู่หรือกดลองใหม่");
+    }, 20000);
+  </script>
 
   <!-- หน้าเข้าสู่ระบบ -->
   <section id="login" class="login" hidden>
@@ -73,6 +87,6 @@
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/fullcalendar@6.1.15/index.global.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@fullcalendar/core@6.1.15/locales-all.global.min.js"></script>
-  <script type="module" src="js/app.js"></script>
+  <script type="module" src="js/app.js" onerror="bootFail()"></script>
 </body>
 </html>

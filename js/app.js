@@ -312,9 +312,15 @@ if (MODE === "demo") {
   }));
 }
 
-api.onAuthChange(async (user, err) => {
+api.onAuthChange(async (user, err, retry) => {
   $("#boot").hidden = true;
   cleanup();
+  if (retry) {
+    stopListening(); state.user = null;
+    $("#app").hidden = true; $("#login").hidden = true;
+    window.bootFail(err);
+    return;
+  }
   if (!user) {
     stopListening();
     state.user = null;
@@ -742,6 +748,7 @@ function rxJobs() {
     if (rx.emp && !(j.employeeIds || []).includes(rx.emp)) return false;
     if (from && (j.endDate || j.startDate) < from) return false;
     if (to && j.startDate > to) return false;
+    if (from && j.workDates?.length && !jobDates(j).some((d) => d >= from && d <= to)) return false;   // เข้างานเป็นช่วง ๆ และไม่มีวันเข้างานในช่วงที่เลือก
     return true;
   }).sort((a, b) => a.startDate.localeCompare(b.startDate) || a.title.localeCompare(b.title));
 }
@@ -753,9 +760,16 @@ function rxCrit() {
     ["พนักงาน", rx.emp ? empName(rx.emp) : "ทุกคน"],
   ];
 }
+// จำนวนวัน/คืนของงานเฉพาะที่อยู่ในช่วงรายงาน (งานข้ามเดือน/ปีนับแยกตามช่วง ไม่นับซ้ำ) · คืนหนึ่งนับเป็นของวันที่เริ่มคืนนั้น
+function rxCount(j, { from, to }) {
+  const all = jobDates(j), set = new Set(all), tr = tripInfo(j), days = from ? all.filter((d) => d >= from && d <= to) : all;
+  const nights = tr.kind === "night" ? days.filter((d) => set.has(addDays(d, 1))).length : 0, part = days.length < all.length;
+  return { days: days.length, nights, note: part ? ` (นับในช่วงนี้ ${days.length} จาก ${all.length} วัน)` : "", trip: part && tr.kind === "night" ? `ค้างคืน ${nights} คืน (ในช่วงนี้)` : tr.label };
+}
 function rxRows(list) {
-  return list.map((j, i) => ({
-    no: i + 1, date: rangeFull(j.startDate, j.endDate) + (j.workDates?.length ? ` (เข้างาน ${datesLabel(j)})` : ""), days: jobDates(j).length, trip: tripInfo(j).label, nights: tripInfo(j).nights, title: j.title || "-", type: j.jobType || "-",
+  const range = rxRange();
+  return list.map((j) => ({ j, c: rxCount(j, range) })).map(({ j, c }, i) => ({
+    no: i + 1, date: rangeFull(j.startDate, j.endDate) + (j.workDates?.length ? ` (เข้างาน ${datesLabel(j)})` : "") + c.note, days: c.days, trip: c.trip, nights: c.nights, title: j.title || "-", type: j.jobType || "-",
     province: j.province || "-", docNo: j.docNo || "-", staff: (j.employeeIds || []).map(empName).join(", ") || "-",
     status: STATUSES[j.status || "planned"]?.label || "-", detail: [j.detail || "", ...planDays(j).map((d) => `${fmtDate(d.date)}: ${d.text || "-"}`), ...planDays(j, j.dayReport || []).map((d) => `ทำจริง ${fmtDate(d.date)}: ${d.text || "-"}`)].filter(Boolean).join("\n"),
   }));
@@ -1129,7 +1143,7 @@ function viewJobDetail(id) {
         <div><dt>จังหวัด</dt><dd>${esc(j.province) || "-"}</dd></div>
         <div><dt>เลขที่เอกสาร</dt><dd>${esc(j.docNo) || "-"}</dd></div>
         ${j.leadName ? `<div><dt>หัวหน้างานจัดทีม</dt><dd>${esc(j.leadName)}${waitingTeam(j) ? ` <span class="muted small">(รอเลือกพนักงาน)</span>` : ""}${waitingTeam(j) && can.admin() ? ` <button type="button" class="btn sm" id="reNotify">แจ้งเตือนอีกครั้ง</button>` : ""}</dd></div>` : ""}
-        <div><dt>จำนวนพนักงาน</dt><dd>${j.headcount ?? (j.employeeIds || []).length} คน</dd></div>
+        <div><dt>จำนวนพนักงาน</dt><dd>${esc(j.headcount ?? (j.employeeIds || []).length)} คน</dd></div>
       </dl>
       ${j.statusReason ? `<div class="alert ${j.status === "cancelled" ? "bad" : ""}"><b>เหตุผล${STATUSES[j.status]?.label || ""}:</b> ${esc(j.statusReason)}</div>` : ""}
       <h3>รายละเอียดงาน</h3><p class="pre">${esc(j.detail) || "-"}</p>
@@ -1140,10 +1154,10 @@ function viewJobDetail(id) {
       <h2>Report หลังจบงาน</h2>
       ${j.reportedAt ? `
         <dl class="grid-dl">
-          <div><dt>สรุปจำนวนวันที่ทำงาน</dt><dd>${j.actualDays ?? "-"} วัน</dd></div>
-          <div><dt>สรุปจำนวนคน</dt><dd>${j.actualHeadcount ?? "-"} คน</dd></div>
-          <div><dt>เวลาเริ่มงาน</dt><dd>${fmtDateTime(j.workStart)}</dd></div>
-          <div><dt>เวลาจบงาน</dt><dd>${fmtDateTime(j.workEnd)}</dd></div>
+          <div><dt>สรุปจำนวนวันที่ทำงาน</dt><dd>${esc(j.actualDays ?? "-")} วัน</dd></div>
+          <div><dt>สรุปจำนวนคน</dt><dd>${esc(j.actualHeadcount ?? "-")} คน</dd></div>
+          <div><dt>เวลาเริ่มงาน</dt><dd>${esc(fmtDateTime(j.workStart))}</dd></div>
+          <div><dt>เวลาจบงาน</dt><dd>${esc(fmtDateTime(j.workEnd))}</dd></div>
           ${can.edit() ? `<div><dt>ต้นทุนงานที่ประเมินไว้</dt><dd>${money(j.estCost)}</dd></div>` : ""}
           <div><dt>บันทึกโดย</dt><dd>${esc(j.reportedBy) || "-"}<br><span class="muted small">${fmtStamp(j.reportedAt)}</span></dd></div>
         </dl>
@@ -1169,7 +1183,7 @@ function viewJobDetail(id) {
         return `<h3>สรุปอุปกรณ์ที่ล้าง <span class="muted">(รวม ${ks.reduce((n, k) => n + Number(wc[k]), 0)} ตัว)</span></h3><dl class="grid-dl">${rows}</dl>${sum ? `<p class="small"><b>รวมทั้งงาน:</b> ${sum}</p>` : ""}`;
       })()}
       ${photoGallery(j)}
-      ${hasGps ? `<h3>พิกัด GPS <a class="small" target="_blank" rel="noopener" href="https://www.google.com/maps?q=${j.gpsLat},${j.gpsLng}">เปิดใน Google Maps ↗</a></h3><div id="map" class="map"></div>` : ""}
+      ${hasGps ? `<h3>พิกัด GPS <a class="small" target="_blank" rel="noopener" href="https://www.google.com/maps?q=${esc(j.gpsLat)},${esc(j.gpsLng)}">เปิดใน Google Maps ↗</a></h3><div id="map" class="map"></div>` : ""}
     </section>`;
   if (!can.edit()) $$("section.panel[hidden]", view).forEach((s) => s.remove());   // ไม่ใส่ข้อมูล Report ไว้ในหน้าของช่าง
   if (hasGps && $("#map")) showMap($("#map"), j.gpsLat, j.gpsLng, j.title);
@@ -1446,7 +1460,7 @@ function viewJobForm(id) {
     daysKey = keyOf();
     box.hidden = !usable;
     box.innerHTML = !usable ? "" : `<label class="check"><input type="checkbox" id="customDays" ${custom ? "checked" : ""}><span><b>เข้างานเป็นช่วง ๆ</b> (ไม่ได้เข้าทุกวัน)</span></label>
-      ${custom ? `<div class="day-chips">${all.map((d) => `<label><input type="checkbox" data-wd="${d}" ${offDays.has(d) ? "" : "checked"}><span>${TH_DOW[parseIso(d).getDay()]} ${shortDay(d)}</span></label>`).join("")}</div>
+      ${custom ? `<div class="day-chips">${all.map((d) => `<label><input type="checkbox" data-wd="${esc(d)}" ${offDays.has(d) ? "" : "checked"}><span>${TH_DOW[parseIso(d).getDay()]} ${shortDay(d)}</span></label>`).join("")}</div>
       <div class="sch-btns"><button type="button" class="btn sm" id="wkOnly">เฉพาะเสาร์–อาทิตย์</button><button type="button" class="btn sm" id="allDays">เลือกทุกวัน</button></div>` : ""}`;
     $("#customDays", box)?.addEventListener("change", (e) => { custom = e.target.checked; });
     $$("[data-wd]", box).forEach((c) => c.addEventListener("change", () => { c.checked ? offDays.delete(c.dataset.wd) : offDays.add(c.dataset.wd); daysKey = keyOf(); }));
@@ -2485,7 +2499,7 @@ function viewEmployeeDetail(id) {
   if (!e) return notFound();
   const jobs = state.jobs.filter((j) => (j.employeeIds || []).includes(id)).sort((a, b) => b.startDate.localeCompare(a.startDate));
   const thisMonth = today().slice(0, 7);
-  const daysThisMonth = jobs.filter((j) => j.startDate.startsWith(thisMonth) && !["cancelled", "postponed"].includes(j.status)).reduce((s, j) => { const sp = empSpan(j, id); return s + (sp ? jobDates(j).filter((d) => d >= sp.startDate && d <= sp.endDate).length : 0); }, 0);
+  const daysThisMonth = jobs.filter((j) => !["cancelled", "postponed"].includes(j.status)).reduce((s, j) => { const sp = empSpan(j, id); return s + (sp ? jobDates(j).filter((d) => d.startsWith(thisMonth) && d >= sp.startDate && d <= sp.endDate).length : 0); }, 0);
   const tel = (e.phone || "").replace(/[^\d+]/g, "");
   const L = empLevel(id);
   view.innerHTML = `
@@ -2792,17 +2806,19 @@ async function viewUsers() {
       <p id="restoreProg" class="small muted"></p>
       <div class="form-actions"><button class="btn ghost" data-x>ยกเลิก</button><button class="btn primary" data-ok>กู้คืนเลย</button></div>`);
     $("[data-x]", c).onclick = closeModal;
-    $("[data-ok]", c).onclick = async (e2) => {
+    $("[data-ok]", c).onclick = async () => {
       const picked = groups.filter(([k]) => $(`[data-g=${k}]`, c)?.checked);
       if (!picked.length) return toast("ยังไม่ได้เลือกรายการ", "error");
       const total = picked.reduce((n, g) => n + g[2].length, 0);
       if (!(await confirmBox(`กู้คืน ${total} รายการจากไฟล์นี้? ข้อมูลที่ไอดีตรงกันจะถูกเขียนทับ`, "กู้คืน"))) return;
-      e2.target.disabled = true;
-      const prog = $("#restoreProg");
+      // หน้าต่างยืนยันใช้กล่องเดียวกับหน้าต่างเลือกไฟล์ (ของเดิมถูกแทนที่ไปแล้ว) จึงเปิดหน้าต่างความคืบหน้าใหม่
+      const pc = openModal(`<h2>กู้คืนข้อมูล</h2><p id="restoreProg" role="status"></p><div class="form-actions" hidden><button type="button" class="btn primary" data-x>ปิด</button></div>`);
+      const prog = $("#restoreProg", pc), acts = $(".form-actions", pc);
+      $("[data-x]", pc).onclick = closeModal;
+      let n = 0;
       try {
         prog.textContent = "กำลังสำรองข้อมูลปัจจุบันก่อนกู้คืน…";
         downloadJson(await buildBackup(), "mtvschem-before-restore");
-        let n = 0;
         for (const [, label, arr, col] of picked) {
           for (let i = 0; i < arr.length; i += 8) {
             await Promise.all(arr.slice(i, i + 8).map(async ({ id, ...rest }) => { if (id) await api.set(col, id, rest); n++; }));
@@ -2810,8 +2826,12 @@ async function viewUsers() {
           }
         }
         audit("restore", "", `กู้คืนจากไฟล์ ${file.name}: ${picked.map(([, l, a]) => `${l} ${a.length}`).join(", ")}`, []);
-        closeModal(); toast(`กู้คืนแล้ว ${n} รายการ`);
-      } catch (ex) { console.error(ex); prog.textContent = "กู้คืนไม่สำเร็จ: " + (ex.code || ex.message) + " (ข้อมูลบางส่วนอาจถูกเขียนไปแล้ว ลองกดใหม่ได้ ใช้ไฟล์เดิม)"; e2.target.disabled = false; }
+        prog.textContent = `กู้คืนสำเร็จ ${n} รายการ`; toast(`กู้คืนแล้ว ${n} รายการ`);
+      } catch (ex) {
+        console.error(ex);
+        prog.textContent = "กู้คืนไม่สำเร็จ: " + (ex.code || ex.message) + (n ? ` (เขียนไปแล้ว ${n} จาก ${total} รายการ เลือกไฟล์เดิมแล้วกู้คืนใหม่ได้)` : " (ยังไม่มีข้อมูลถูกเปลี่ยน)");
+        toast("กู้คืนไม่สำเร็จ", "error");
+      } finally { acts.hidden = false; }
     };
   };
   const roleOpts = (sel) => Object.entries(ROLES).map(([k, v]) => opt(k, v, sel)).join("");

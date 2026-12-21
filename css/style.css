@@ -62,6 +62,7 @@ label > input, label > select, label > textarea { margin-top: .3rem; font-weight
 
 /* ---------- boot / login */
 .boot { min-height: 100vh; display: grid; place-items: center; color: var(--muted); }
+.boot-msg { text-align: center; padding: 1.5rem; max-width: 380px; }
 .login {
   min-height: 100vh; display: grid; place-items: center; padding: 1.25rem;
   background: var(--navy);

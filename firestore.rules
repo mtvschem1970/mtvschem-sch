@@ -13,7 +13,8 @@ service cloud.firestore {
     function profilePath() { return /databases/$(database)/documents/users/$(request.auth.uid); }
     function hasProfile() { return signedIn() && exists(profilePath()); }
     function profile() { return get(profilePath()).data; }
-    function hasRole(roles) { return hasProfile() && profile().role in roles; }
+    // บัญชีที่แอดมินปิดการใช้งาน (active = false) ไม่มีสิทธิ์ใด ๆ · บัญชีเก่าที่ไม่มีฟิลด์ active ถือว่าเปิดใช้งาน
+    function hasRole(roles) { return hasProfile() && profile().get('active', true) != false && profile().role in roles; }
     function isMember() { return hasRole(['admin', 'planner', 'staff']); }
     function isEditor() { return hasRole(['admin', 'planner']); }
     function isAdmin() { return hasRole(['admin']); }
@@ -22,7 +23,7 @@ service cloud.firestore {
       allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
       allow write: if isAdmin();
       // ผู้ใช้ตั้งโหมดกลางคืนและลงทะเบียนเครื่องรับแจ้งเตือนของตัวเองได้ (แก้ได้เฉพาะฟิลด์ theme, fcmTokens)
-      allow update: if signedIn() && request.auth.uid == uid
+      allow update: if isMember() && request.auth.uid == uid
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['theme', 'fcmTokens']);
     }
 

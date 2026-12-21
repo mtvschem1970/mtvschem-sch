@@ -8,7 +8,9 @@ import { firebaseConfig } from "./config.js";
 
 const configured = !!(firebaseConfig && firebaseConfig.apiKey && !firebaseConfig.apiKey.startsWith("YOUR_"));
 export const MODE = configured ? "firebase" : "demo";
-export const api = configured ? await createFirebaseApi(firebaseConfig) : createDemoApi();
+export const api = configured
+  ? await createFirebaseApi(firebaseConfig).catch((e) => { window.bootFail?.(); throw e; })   // โหลด Firebase ไม่ได้ → แจ้งพร้อมปุ่มลองใหม่ (ดู index.html)
+  : createDemoApi();
 
 /* ------------------------------------------------------------------ Firebase */
 async function createFirebaseApi(cfg) {
@@ -48,7 +50,7 @@ async function createFirebaseApi(cfg) {
 
   return {
     enablePush,
-    // cb(user|null, errorMessage?)
+    // cb(user|null, errorMessage?, retry?) — retry = อ่านสิทธิ์ไม่ได้เพราะการเชื่อมต่อ ยังล็อกอินอยู่ ให้ลองใหม่
     onAuthChange(cb) {
       authMod.onAuthStateChanged(auth, async (u) => {
         if (!u) return cb(null);
@@ -56,7 +58,11 @@ async function createFirebaseApi(cfg) {
         try {
           const snap = await getDoc(doc(db, "users", u.uid));
           if (snap.exists()) p = snap.data();
-        } catch (e) { console.warn(e); }
+        } catch (e) {
+          console.warn(e);
+          // เน็ตมีปัญหา ≠ ไม่มีสิทธิ์: ห้ามออกจากระบบให้ผู้ใช้
+          if (e.code !== "permission-denied") return cb(null, "เชื่อมต่อฐานข้อมูลไม่ได้ คุณยังไม่ได้ออกจากระบบ กรุณาตรวจสอบอินเทอร์เน็ตแล้วลองใหม่", true);
+        }
         if (!p.role) {
           await authMod.signOut(auth);
           return cb(null, "บัญชีนี้ยังไม่ได้รับสิทธิ์ใช้งาน กรุณาติดต่อผู้ดูแลระบบ");
