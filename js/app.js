@@ -85,7 +85,7 @@ const role = () => state.user?.role;
 const can = {
   edit: () => ["admin", "planner"].includes(role()),
   admin: () => role() === "admin",
-  report: (j) => can.edit() || (!!state.user?.employeeId && (j.employeeIds || []).includes(state.user.employeeId)),
+  report: () => can.edit(),   // ช่างดูแผนงานได้อย่างเดียว
 };
 const findJob = (id) => state.jobs.find((j) => j.id === id);
 const findEmp = (id) => state.employees.find((e) => e.id === id);
@@ -365,6 +365,8 @@ function route(opts) {
   if (!state.user) return;
   cleanup();
   const h = location.hash || "#/calendar";
+  // ช่างเปิดได้เฉพาะหน้าแผนงาน: ปฏิทิน ข้อมูลรวม และรายละเอียดงาน
+  if (!can.edit() && !(/^#\/(jobs|calendar)$/.test(h) || (/^#\/job\/[^/]+$/.test(h) && h !== "#/job/new"))) { location.hash = "#/calendar"; return; }
   for (const [re, fn, nav, need] of routes) {
     const m = h.match(re);
     if (m) {
@@ -500,7 +502,7 @@ function viewJobs() {
       <select id="ftype"><option value="">ทุกประเภทงาน</option>${[...JOB_TYPES, ...LEGACY_JOB_TYPES].map((t) => opt(t.name, t.name, jf.type)).join("")}</select>
       <select id="fstatus"><option value="">ทุกสถานะ</option>${Object.entries(STATUSES).map(([k, s]) => opt(k, statusText(s), jf.status)).join("")}</select>
       <input id="fmonth" type="month" value="${esc(jf.month)}" title="กรองตามเดือน">
-      <select id="fmiss" title="ค้นหางานที่ยังกรอกข้อมูลไม่ครบ"><option value="">ตรวจความครบถ้วนของข้อมูล</option><option value="any" ${jf.miss === "any" ? "selected" : ""}>งานที่ข้อมูลไม่ครบ (เอกสาร/พนักงาน/ประเภท/จังหวัด)${missCount("any")}</option>${Object.entries(MISS).map(([k, v]) => opt(k, `ยังไม่มี${k === "report" ? " " : ""}${v}${missCount(k)}`, jf.miss)).join("")}</select>
+      <select id="fmiss" ${can.edit() ? "" : "hidden"} title="ค้นหางานที่ยังกรอกข้อมูลไม่ครบ"><option value="">ตรวจความครบถ้วนของข้อมูล</option><option value="any" ${jf.miss === "any" ? "selected" : ""}>งานที่ข้อมูลไม่ครบ (เอกสาร/พนักงาน/ประเภท/จังหวัด)${missCount("any")}</option>${Object.entries(MISS).map(([k, v]) => opt(k, `ยังไม่มี${k === "report" ? " " : ""}${v}${missCount(k)}`, jf.miss)).join("")}</select>
       ${state.user.employeeId ? `<label class="chk"><input type="checkbox" id="fmine" ${jf.mine ? "checked" : ""}> งานของฉัน</label>` : "<span></span>"}
       </div></details>
     </div>
@@ -563,14 +565,14 @@ function jobCard(j) {
   const td = today(), live = !["cancelled", "postponed"].includes(j.status);
   const phase = !live ? "" : (j.endDate || j.startDate) < td ? "ph-done" : j.startDate <= td ? "ph-now" : "";
   // ข้อมูลที่ยังขาด รวมเป็นบรรทัดเดียว (แทนป้ายหลายอัน)
-  const warn = missingOf(j).filter((k) => k === "doc" || k === "staff" || (jf.miss && (jf.miss === "any" ? MISS_ANY.includes(k) : k === jf.miss))).map((k) => MISS[k]);
+  const warn = (can.edit() ? missingOf(j) : []).filter((k) => k === "doc" || k === "staff" || (jf.miss && (jf.miss === "any" ? MISS_ANY.includes(k) : k === jf.miss))).map((k) => MISS[k]);
   const pills = (j.urgent ? `<span class="status urgent">งานด่วน</span>` : "") + (j.status && j.status !== "planned" ? statusBadge(j.status) : "");
   const meta = [
     j.jobType ? `<span class="jc-type"><i></i>${typeEmoji(j.jobType) ? esc(typeEmoji(j.jobType)) + " " : ""}${esc(j.jobType)}</span>` : "",
     j.province ? `<span>${esc(j.province)}</span>` : "",
     n ? `<span>${n} คน</span>` : "",
     tr.short ? `<span class="jc-trip ${tr.kind}">${tr.short}</span>` : "",
-    j.reportedAt ? `<span>✓ มี Report</span>` : "",
+    j.reportedAt && can.edit() ? `<span>✓ มี Report</span>` : "",
   ].filter(Boolean).join("");
   if (waitingTeam(j)) warn.splice(warn.indexOf(MISS.staff), warn.includes(MISS.staff) ? 1 : 0);
   return `<div class="job-item ${phase}${sel ? " selecting" : ""}${sel && jf.sel.has(j.id) ? " picked" : ""}" data-id="${id}" style="--c:${typeColor(j.jobType)}">${phase ? `<div class="ph-band">${phase === "ph-done" ? "เสร็จแล้ว" : "กำลังทำงานอยู่"}</div>` : ""}<a class="job-card ${esc(j.status)}" href="#/job/${id}">
@@ -936,7 +938,7 @@ function viewCalendar() {
 function viewJobDetail(id) {
   const j = findJob(id);
   if (!j) return notFound();
-  const emps = (j.employeeIds || []).map((eid) => `<a class="person" href="#/employee/${esc(eid)}">${esc(empName(eid))}</a>${spanNote(j, eid)}`).join("");
+  const emps = (j.employeeIds || []).map((eid) => (can.edit() ? `<a class="person" href="#/employee/${esc(eid)}">${esc(empName(eid))}</a>` : `<span class="person">${esc(empName(eid))}</span>`) + spanNote(j, eid)).join("");
   const hasGps = j.gpsLat != null && j.gpsLng != null;
   view.innerHTML = `
     <a class="back" href="#/jobs">← กลับ</a>
@@ -966,7 +968,7 @@ function viewJobDetail(id) {
       ${planDays(j).length ? `<h3>แผนงานรายวัน</h3>${dayList(planDays(j), true)}` : ""}
       <h3>รายชื่อพนักงาน</h3><div class="people">${emps || '<span class="muted">ยังไม่ได้เลือกพนักงาน</span>'}</div>
     </section>
-    <section class="panel">
+    <section class="panel" ${can.edit() ? "" : "hidden"}>
       <h2>Report หลังจบงาน</h2>
       ${j.reportedAt ? `
         <dl class="grid-dl">
@@ -1001,7 +1003,8 @@ function viewJobDetail(id) {
       ${photoGallery(j)}
       ${hasGps ? `<h3>พิกัด GPS <a class="small" target="_blank" rel="noopener" href="https://www.google.com/maps?q=${j.gpsLat},${j.gpsLng}">เปิดใน Google Maps ↗</a></h3><div id="map" class="map"></div>` : ""}
     </section>`;
-  if (hasGps) showMap($("#map"), j.gpsLat, j.gpsLng, j.title);
+  if (!can.edit()) $$("section.panel[hidden]", view).forEach((s) => s.remove());   // ไม่ใส่ข้อมูล Report ไว้ในหน้าของช่าง
+  if (hasGps && $("#map")) showMap($("#map"), j.gpsLat, j.gpsLng, j.title);
   bindGallery(j);
   bindTransferPanel(j);
   $("#trBtn")?.addEventListener("click", () => openTransfer(j));

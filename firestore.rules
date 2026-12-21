@@ -4,7 +4,7 @@ rules_version = '2';
 // - ต้องล็อกอิน และต้องมีเอกสาร users/{uid} ที่มี role เท่านั้นถึงอ่านข้อมูลได้
 // - admin   : ทำได้ทุกอย่าง
 // - planner : สร้าง/แก้/ลบ งาน และ ประกาศ
-// - staff   : อ่านได้ทั้งหมด, แก้เฉพาะฟิลด์ Report ของงานที่ตัวเองถูกมอบหมาย
+// - staff   : ดูแผนงานได้อย่างเดียว
 
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -28,13 +28,7 @@ service cloud.firestore {
 
     match /jobs/{jobId} {
       allow read: if isMember();
-      allow create, delete: if isEditor();
-      allow update: if isEditor()
-        || (hasRole(['staff'])
-            && profile().employeeId in resource.data.employeeIds
-            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-                 'status', 'statusReason', 'gpsLat', 'gpsLng', 'actualDays', 'actualHeadcount',
-                 'workStart', 'workEnd', 'issues', 'photos', 'driveFolderUrl', 'washCounts', 'washUse', 'reportedAt', 'reportedBy', 'dayReport', 'dayReportSrc']));
+      allow create, update, delete: if isEditor();
     }
 
     match /employees/{empId} {
