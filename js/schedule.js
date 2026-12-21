@@ -23,7 +23,13 @@ function wrap(ctx, text, width) {
   return lines;
 }
 
+let logo = null;   // โลโก้บริษัทที่หัวตาราง
 export async function loadFonts() {
+  if (!logo) {
+    const img = new Image();
+    img.src = "icons/vschem-logo.png";
+    try { await img.decode(); logo = img; } catch { /* ไม่มีรูปก็ใช้ตัวอักษรแทน */ }
+  }
   try { await Promise.all([document.fonts.load("16px Sarabun", "ก"), document.fonts.load("bold 16px Sarabun", "ก")]); } catch { /* ใช้ฟอนต์สำรอง */ }
 }
 
@@ -48,7 +54,7 @@ export function drawSchedule({ title, customer, rows, days, dates }) {
   const titleLines = wrap(ctx, title, width - PAD * 2);
   font(17);
   const custLines = wrap(ctx, customer, width - PAD * 2);
-  const top = PAD + 34 + 36 + titleLines.length * 30 + custLines.length * 24 + 16;
+  const top = PAD + 46 + 36 + titleLines.length * 30 + custLines.length * 24 + 16;
   const headH = 46;
   const height = top + headH + body.reduce((n, b) => n + b.h, 0) + PAD;
 
@@ -61,8 +67,9 @@ export function drawSchedule({ title, customer, rows, days, dates }) {
   const box = (x, y, w, h, fill) => { if (fill) { ctx.fillStyle = fill; ctx.fillRect(x, y, w, h); } ctx.strokeStyle = "#000"; ctx.lineWidth = 1; ctx.strokeRect(x, y, w, h); };
 
   let y = PAD + 14;
-  font(24, true); text("VS Chem", PAD, y, "#1f3a8a");
-  y += 36; font(26, true); text("Schedule Plan", width / 2, y, "#000", "center");
+  if (logo) ctx.drawImage(logo, PAD, PAD, (64 * logo.naturalWidth) / logo.naturalHeight, 64);
+  else { font(24, true); text("VS Chem", PAD, y, "#1f3a8a"); }
+  y += 48; font(26, true); text("Schedule Plan", width / 2, y, "#000", "center");
   y += 34; font(22, true); titleLines.forEach((l) => { text(l, width / 2, y, "#000", "center"); y += 30; });
   font(17); custLines.forEach((l) => { text(l, width / 2, y, "#000", "center"); y += 24; });
 
