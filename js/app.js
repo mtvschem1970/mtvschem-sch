@@ -981,7 +981,7 @@ function viewJobDetail(id) {
       </dl>
       ${j.statusReason ? `<div class="alert ${j.status === "cancelled" ? "bad" : ""}"><b>เหตุผล${STATUSES[j.status]?.label || ""}:</b> ${esc(j.statusReason)}</div>` : ""}
       <h3>รายละเอียดงาน</h3><p class="pre">${esc(j.detail) || "-"}</p>
-      ${planDays(j).length ? `<h3>แผนงานรายวัน</h3>${teamLines(j).map((x) => `<div class="small">👥 ${esc(x.text)}</div>`).join("")}${dayList(planDays(j), true)}` : ""}
+      ${planDays(j).length ? `<h3>แผนงานรายวัน</h3>${teamLines(j).map((x) => `<div class="small">👥 ${esc(x.text)}</div>`).join("")}${j.scheduleNote ? `<div class="small pre">📝 หมายเหตุ : ${esc(j.scheduleNote)}</div>` : ""}${dayList(planDays(j), true)}` : ""}
       <h3>รายชื่อพนักงาน</h3><div class="people">${emps || '<span class="muted">ยังไม่ได้เลือกพนักงาน</span>'}</div>
     </section>
     <section class="panel" ${can.edit() ? "" : "hidden"}>
@@ -1073,7 +1073,15 @@ const jobPlan = (j) => (j.schedule?.length ? planFromSchedule(j.schedule, jobDat
 // แบ่งทีมในงานเดียวกัน: scheduleTeams = { A: [รหัสพนักงาน], ... } และขั้นตอนระบุ team = "A"|"B"|"C" ("" = ทุกคน)
 const SCH_TEAMS = ["A", "B", "C"];
 const teamMembers = (j, k, teams = j.scheduleTeams) => (teams?.[k] || []).filter((eid) => (j.employeeIds || []).includes(eid) && findEmp(eid)).map((eid) => shortName(empName(eid)));
-const teamLines = (j, rows = j.schedule, teams = j.scheduleTeams) => SCH_TEAMS.filter((k) => (rows || []).some((r) => r.team === k)).map((k) => ({ k, text: `ทีม ${k} : ${teamMembers(j, k, teams).join(", ") || "ยังไม่ระบุชื่อ"}` }));
+function teamLines(j, rows = j.schedule, teams = j.scheduleTeams) {
+  const out = SCH_TEAMS.filter((k) => (rows || []).some((r) => r.team === k)).map((k) => ({ k, text: `ทีม ${k} : ${teamMembers(j, k, teams).join(", ") || "ยังไม่ระบุชื่อ"}` }));
+  // มีการแบ่งทีมและมีขั้นที่ทำร่วมกัน → บอกด้วยว่า "ทุกคน" คือใคร
+  if (out.length && rows.some((r) => !r.team && r.k !== "travel")) {
+    const all = (j.employeeIds || []).filter((eid) => findEmp(eid)).map((eid) => shortName(empName(eid)));
+    out.unshift({ k: "", text: `ทุกคน : ${all.join(", ") || "ยังไม่ระบุชื่อ"}` });
+  }
+  return out;
+}
 // แผนงานรายวัน: dayPlan[i] = งานของวันที่ i+1 นับจากวันไป (เลื่อนวันแล้วแผนตามไปด้วย)
 function planDays(j, plan = jobPlan(j)) {
   if (!j.startDate || !plan.some((t) => t)) return [];
@@ -1098,7 +1106,7 @@ function jobLineText(j) {
     `📄หมายเลขงาน : ${(j.docNo || "").trim()}`,
     "📄รายระเอียดงาน",
     detail,
-    ...(planDays(j).length ? ["🗓แผนงานรายวัน", ...teamLines(j).map((x) => "👥" + x.text), ...planDays(j).filter((d) => d.text).map((d) => `▫️${dmy(d.date)}\n${d.text.split("\n").map((l) => "   " + l.trim()).join("\n")}`)] : []),
+    ...(planDays(j).length ? ["🗓แผนงานรายวัน", ...teamLines(j).map((x) => "👥" + x.text), ...(j.scheduleNote ? ["📝หมายเหตุ : " + j.scheduleNote] : []), ...planDays(j).filter((d) => d.text).map((d) => `▫️${dmy(d.date)}\n${d.text.split("\n").map((l) => "   " + l.trim()).join("\n")}`)] : []),
     sep,
     `👷จำนวนพนักงาน : ${names.length || j.headcount || 0}`,
     "รายชื่อผู้ที่ไปปฏิบัติงาน ",
@@ -1622,6 +1630,7 @@ function viewSchedule(id) {
     seeded = rows.length > 0;
   }
   let dirty = seeded;
+  let note = j.scheduleNote || "";
   const customer = [j.title, j.province ? "จ." + j.province : ""].filter(Boolean).join("  ");
   const dates = Array.from({ length: days }, (_, i) => (workDays[i] ? (j.workDates?.length ? TH_DOW[parseIso(workDays[i]).getDay()] + " " : "") + shortDay(workDays[i]) : ""));
   const dayOpts = (sel) => Array.from({ length: days }, (_, i) => opt(i, `วันที่ ${i + 1}${dates[i] ? ` (${dates[i]})` : ""}`, sel)).join("");
@@ -1641,7 +1650,9 @@ function viewSchedule(id) {
         ${crew.length ? `<div class="sch-crew">${crew.map((eid) => `<label>${esc(shortName(empName(eid)))}<select data-crew="${esc(eid)}">${opt("", "—", "")}${SCH_TEAMS.map((k) => opt(k, `ทีม ${k}`, teams[k].includes(eid) ? k : "")).join("")}</select></label>`).join("")}</div>` : `<p class="muted small">งานนี้ยังไม่ได้เลือกพนักงาน เลือกทีมในแต่ละขั้นตอนได้เลย แล้วค่อยมาใส่ชื่อทีหลัง</p>`}
       </details>
       <div class="full" id="schRows"></div>
-      <div class="full sch-btns"><button type="button" class="btn big" id="schAdd">+ เพิ่มขั้นตอน</button><button type="button" class="btn primary big" id="schSave">บันทึกตาราง</button></div>
+      <div class="full sch-btns"><button type="button" class="btn big" id="schAdd">+ เพิ่มขั้นตอน</button></div>
+      <label class="full">หมายเหตุท้ายตาราง (ไม่บังคับ)<textarea id="schNote" rows="3" placeholder="เช่น ลูกค้าต้องปิดน้ำช่วง 09:00–12:00">${esc(note)}</textarea></label>
+      <div class="full sch-btns"><button type="button" class="btn primary big" id="schSave">บันทึกตาราง</button></div>
     </section>` : ""}
     <section class="panel">
       ${edit ? `<div class="sch-btns"><button type="button" class="btn big" id="schPdf">ดาวน์โหลด PDF</button><button type="button" class="btn big share-line" id="schShare">${ICON.share}แชร์ PDF</button><button type="button" class="btn big" id="schImg">แชร์เป็นรูป</button></div>` : ""}
@@ -1651,7 +1662,7 @@ function viewSchedule(id) {
   let canvas = null;
   const preview = () => {
     const box = $("#schView"); if (!box) return;
-    canvas = rows.length ? drawSchedule({ title, customer, rows, days, dates, legend: teamLines(j, rows, teams) }) : null;
+    canvas = rows.length ? drawSchedule({ title, customer, rows, days, dates, legend: teamLines(j, rows, teams), note }) : null;
     box.innerHTML = canvas ? "" : `<p class="muted">ยังไม่มีขั้นตอนในตาราง</p>`;
     if (canvas) box.appendChild(canvas);
   };
@@ -1713,6 +1724,7 @@ function viewSchedule(id) {
     if (sel.value) teams[sel.value].push(sel.dataset.crew);
     drawRows(); later();
   }));
+  $("#schNote")?.addEventListener("input", (e) => { note = e.target.value; later(); });
   $("#schTitle")?.addEventListener("input", (e) => { title = e.target.value; later(); });
   $("#schAdd")?.addEventListener("click", () => {
     const s = rows.length ? Math.floor(rows[rows.length - 1].e / 2) * 2 : 0;   // วันเดียวกับขั้นก่อนหน้า
@@ -1723,7 +1735,7 @@ function viewSchedule(id) {
     const list = rows.map((r) => ({ t: r.t.trim(), note: r.note.trim(), s: r.s, e: r.e, ts: r.ts, te: r.te, team: r.team, k: r.k })).filter((r) => r.t);
     const bad = list.findIndex((r) => r.ts && r.te && Math.floor(r.s / 2) === Math.floor(r.e / 2) && r.te < r.ts);
     if (bad >= 0) { toast(`ขั้นตอน “${list[bad].t}” เวลาจบก่อนเวลาเริ่ม`, "error"); return; }
-    await saveJob(id, { scheduleTeams: teams, schedule: list, scheduleTitle: title.trim(), dayPlan: planFromSchedule(list, workDays), updatedAt: new Date().toISOString(), updatedBy: state.user.name });
+    await saveJob(id, { scheduleNote: note.trim(), scheduleTeams: teams, schedule: list, scheduleTitle: title.trim(), dayPlan: planFromSchedule(list, workDays), updatedAt: new Date().toISOString(), updatedBy: state.user.name });
     dirty = false; toast("บันทึกตารางแผนงานแล้ว");
   }));
 

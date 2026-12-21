@@ -36,7 +36,7 @@ export async function loadFonts() {
 }
 
 // opt: { title, customer, rows, days, dates: ["1 ก.พ.", ...] }
-export function drawSchedule({ title, customer, rows, days, dates, legend = [] }) {
+export function drawSchedule({ title, customer, rows, days, dates, legend = [], note = "" }) {
   const W_NO = 52, W_TASK = 360, W_DATE = 86, W_DAY = 70, PAD = 24;
   const left = W_NO + W_TASK + W_DATE * 2;
   const width = Math.max(left + W_DAY * days, 900) + PAD * 2;
@@ -59,8 +59,9 @@ export function drawSchedule({ title, customer, rows, days, dates, legend = [] }
   const top = PAD + 46 + 36 + titleLines.length * 30 + custLines.length * 24 + 16;
   const headH = 46;
   font(14);
-  const keys = legend.flatMap(({ k, text }) => wrap(ctx, text, width - PAD * 2 - 24).map((line, n) => ({ line, color: n ? null : TEAM_COLORS[k] })));
-  const legendH = keys.length ? keys.length * 22 + 10 : 0;
+  const keys = legend.flatMap(({ k, text }) => wrap(ctx, text, width - PAD * 2 - 24).map((line, n) => ({ line, color: n ? null : TEAM_COLORS[k] || COLORS.work })));
+  const noteLines = note.trim() ? wrap(ctx, `หมายเหตุ : ${note.trim()}`, width - PAD * 2) : [];
+  const legendH = (keys.length || noteLines.length ? 10 : 0) + (keys.length + noteLines.length) * 22;
   const height = top + headH + body.reduce((n, b) => n + b.h, 0) + legendH + PAD;
 
   const scale = Math.min(2, 4096 / width);
@@ -114,6 +115,7 @@ export function drawSchedule({ title, customer, rows, days, dates, legend = [] }
   y += 18;
   font(14);
   keys.forEach(({ line, color }) => { if (color) { ctx.fillStyle = color; ctx.fillRect(PAD, y - 7, 14, 14); } text(line, PAD + 22, y); y += 22; });
+  noteLines.forEach((line) => { text(line, PAD, y, "#d40000"); y += 22; });
   return canvas;
 }
 
