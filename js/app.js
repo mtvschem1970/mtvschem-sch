@@ -158,7 +158,7 @@ const AUDIT_FIELDS = {
   title: "ชื่องาน/ลูกค้า", province: "จังหวัด", jobType: "ประเภทงาน", docNo: "เลขที่เอกสาร", status: "สถานะ", statusReason: "เหตุผล",
   startDate: "วันที่ไป", endDate: "วันที่กลับ", departTime: "เวลานัดออกเดินทาง", headcount: "จำนวนคน", detail: "รายละเอียดงาน", employeeIds: "พนักงาน",
   actualDays: "จำนวนวันจริง", actualHeadcount: "จำนวนคนจริง", workStart: "เริ่มงานจริง", workEnd: "จบงานจริง", issues: "ปัญหา/หมายเหตุ", estCost: "ค่าใช้จ่ายโดยประมาณ",
-  empRanges: "ช่วงวันที่ของพนักงานแต่ละคน", transfers: "ประวัติการโอนคน", urgent: "งานด่วน/แทรก", tripMode: "รูปแบบการเดินทาง", gpsLat: "พิกัด (ละติจูด)", gpsLng: "พิกัด (ลองจิจูด)", washCounts: "อุปกรณ์ที่ล้าง", washUse: "น้ำ/เคมีที่ใช้ล้าง", photos: "รูปประกอบ", driveFolderUrl: "โฟลเดอร์รูป", leadName: "หัวหน้างานจัดทีม",
+  empRanges: "ช่วงวันที่ของพนักงานแต่ละคน", transfers: "ประวัติการโอนคน", urgent: "งานด่วน/แทรก", tripMode: "รูปแบบการเดินทาง", gpsLat: "พิกัด (ละติจูด)", gpsLng: "พิกัด (ลองจิจูด)", washCounts: "อุปกรณ์ที่ล้าง", washUse: "น้ำ/เคมีที่ใช้ล้าง", photos: "รูปประกอบ", driveFolderUrl: "โฟลเดอร์รูป", leadName: "หัวหน้างานจัดทีม", dayPlan: "แผนงานรายวัน",
 };
 const AUDIT_SKIP = new Set(["leadUid", "updatedAt", "updatedBy", "createdAt", "createdBy", "reportedAt", "reportedBy"]);
 const AUDIT_ACTIONS = { create: "สร้างงาน", update: "แก้ไขแผนงาน", report: "บันทึก Report", delete: "ลบงาน", import: "นำเข้าข้อมูล", backup: "สำรองข้อมูล", restore: "กู้คืนข้อมูล", transfer: "โอนคนระหว่างงาน" };
@@ -167,6 +167,7 @@ function auditVal(k, v) {
   if (k === "employeeIds") return (v || []).map(empName).join(", ") || "-";
   if (k === "status") return STATUSES[v]?.label || String(v);
   if (k === "tripMode") return v === "daytrip" ? "ไปกลับทุกวัน (ไม่ค้างคืน)" : "ค้างคืน";
+  if (k === "dayPlan") return (v || []).map((t, i) => `วันที่ ${i + 1}: ${t || "-"}`).join(" / ") || "-";
   if (k === "photos") return PHOTO_PHASES.map((p) => `${p.label} ${(v[p.key] || []).length}`).join(" / ");
   if (typeof v === "object") return JSON.stringify(v);
   const t = String(v);
@@ -540,7 +541,7 @@ function filteredJobs() {
         if (!(j.startDate < me && (j.endDate || j.startDate) >= ms)) return false;
       }
       if (q) {
-        const hay = [j.title, j.detail, j.docNo, j.province, ...(j.employeeIds || []).map(empName)].join(" ").toLowerCase();
+        const hay = [j.title, j.detail, ...(j.dayPlan || []), j.docNo, j.province, ...(j.employeeIds || []).map(empName)].join(" ").toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -738,7 +739,7 @@ function rxRows(list) {
   return list.map((j, i) => ({
     no: i + 1, date: rangeFull(j.startDate, j.endDate), days: daysBetween(j.startDate, j.endDate), trip: tripInfo(j).label, nights: tripInfo(j).nights, title: j.title || "-", type: j.jobType || "-",
     province: j.province || "-", docNo: j.docNo || "-", staff: (j.employeeIds || []).map(empName).join(", ") || "-",
-    status: STATUSES[j.status || "planned"]?.label || "-", detail: j.detail || "",
+    status: STATUSES[j.status || "planned"]?.label || "-", detail: [j.detail || "", ...planDays(j).map((d) => `${fmtDate(d.date)}: ${d.text || "-"}`)].filter(Boolean).join("\n"),
   }));
 }
 function rxSummary(rows) {
@@ -961,6 +962,7 @@ function viewJobDetail(id) {
       </dl>
       ${j.statusReason ? `<div class="alert ${j.status === "cancelled" ? "bad" : ""}"><b>เหตุผล${STATUSES[j.status]?.label || ""}:</b> ${esc(j.statusReason)}</div>` : ""}
       <h3>รายละเอียดงาน</h3><p class="pre">${esc(j.detail) || "-"}</p>
+      ${planDays(j).length ? `<h3>แผนงานรายวัน</h3><ol class="day-plan">${planDays(j).map((d, i) => `<li class="${d.date === today() ? "now" : ""}"><b>วันที่ ${i + 1} · ${dowDate(d.date)}</b><p class="pre">${esc(d.text) || "-"}</p></li>`).join("")}</ol>` : ""}
       <h3>รายชื่อพนักงาน</h3><div class="people">${emps || '<span class="muted">ยังไม่ได้เลือกพนักงาน</span>'}</div>
     </section>
     <section class="panel">
@@ -1036,6 +1038,13 @@ async function copyJobText(j) {
   if (ok) toast("คัดลอกแล้ว เปิด LINE แล้วกดวางได้เลย");
   else { const c = openModal(`<h2>คัดลอกข้อความ</h2><textarea rows="10" readonly style="width:100%">${esc(text)}</textarea><div class="form-actions" style="margin-top:.8rem"><button type="button" class="btn primary" data-x>ปิด</button></div>`); $("textarea", c).select(); $("[data-x]", c).onclick = closeModal; }
 }
+// แผนงานรายวัน: dayPlan[i] = งานของวันที่ i+1 นับจากวันไป (เลื่อนวันแล้วแผนตามไปด้วย)
+function planDays(j) {
+  const plan = j.dayPlan || [];
+  if (!j.startDate || !plan.some((t) => t)) return [];
+  const n = Math.min(Math.max(daysBetween(j.startDate, j.endDate || j.startDate), 1), 31);
+  return Array.from({ length: n }, (_, i) => ({ date: addDays(j.startDate, i), text: plan[i] || "" }));
+}
 // ข้อความสรุปงานสำหรับวางใน LINE (รูปแบบประกาศงานของทีม)
 function jobLineText(j) {
   const dmy = (iso) => { const [y, m, d] = iso.split("-"); return `${d}/${m}/${y}`; };
@@ -1053,6 +1062,7 @@ function jobLineText(j) {
     `📄หมายเลขงาน : ${(j.docNo || "").trim()}`,
     "📄รายระเอียดงาน",
     detail,
+    ...(planDays(j).length ? ["🗓แผนงานรายวัน", ...planDays(j).filter((d) => d.text).map((d) => `▫️${dmy(d.date)}\n${d.text.split("\n").map((l) => "   " + l.trim()).join("\n")}`)] : []),
     sep,
     `👷จำนวนพนักงาน : ${names.length || j.headcount || 0}`,
     "รายชื่อผู้ที่ไปปฏิบัติงาน ",
@@ -1192,7 +1202,8 @@ function viewJobForm(id) {
 
       ${sec(5, "รายละเอียดงาน", `
         <button type="button" class="datebtn" id="snipBtn"><span>เลือกจากรายการงานที่ทำบ่อย</span></button>
-        <textarea name="detail" rows="4" placeholder="พิมพ์รายละเอียดงาน หรือกดปุ่มด้านบนเพื่อเลือกจากรายการ"></textarea>`, 'id="sec-detail"')}
+        <textarea name="detail" rows="4" placeholder="พิมพ์รายละเอียดงาน หรือกดปุ่มด้านบนเพื่อเลือกจากรายการ"></textarea>
+        <div id="dayPlan" class="day-form" hidden></div>`, 'id="sec-detail"')}
 
       <details class="panel jf-more" ${id && (src.docNo || (src.status && src.status !== "planned")) ? "open" : ""}>
         <summary>ข้อมูลเพิ่มเติม <span class="muted small">(เลขที่เอกสาร · สถานะ · จำนวนคน)</span></summary>
@@ -1226,8 +1237,26 @@ function viewJobForm(id) {
     $$("input[name=leadPick]", box).forEach((r) => r.addEventListener("change", () => { lead = { uid: r.value, name: r.value ? list.find((p) => p.id === r.value).name : "" }; }));
   }
   if (can.admin()) loadPlanners().then(drawLead).catch(() => { const box = $("#leadBox"); if (box) box.innerHTML = `<span class="muted small">โหลดรายชื่อหัวหน้างานไม่สำเร็จ</span>`; });
+  let plan = [...(src.dayPlan || [])], planKey = "";
+  function planForSave() {
+    const s = f.startDate.value, n = s ? Math.min(Math.max(daysBetween(s, f.endDate.value || s), 1), 31) : plan.length;
+    const out = Array.from({ length: n }, (_, i) => (plan[i] || "").trim());
+    return out.some((t) => t) ? out : [];
+  }
+  // ช่องกรอกแยกตามวัน (เฉพาะงานตั้งแต่ 2 วัน หรือมีแผนเดิมอยู่) — วาดใหม่เมื่อช่วงวันที่เปลี่ยนเท่านั้น
+  function drawPlan() {
+    const box = $("#dayPlan"), s = f.startDate.value, e = f.endDate.value || s;
+    if (s + e === planKey) return;
+    planKey = s + e;
+    const n = s ? Math.min(daysBetween(s, e), 31) : 0;
+    box.hidden = !(n > 1 || (n === 1 && plan[0]));
+    box.innerHTML = box.hidden ? "" : `<div class="jf-label">แผนงานรายวัน <span class="muted small">(ไม่บังคับ · เว้นว่างวันที่ยังไม่รู้ได้)</span></div>${Array.from({ length: n }, (_, i) => `<label>วันที่ ${i + 1} · ${dowDate(addDays(s, i))}<textarea rows="2" data-day="${i}" placeholder="วันนั้นทำอะไร">${esc(plan[i] || "")}</textarea></label>`).join("")}`;
+    $$("textarea", box).forEach((t) => t.addEventListener("input", () => { plan[+t.dataset.day] = t.value; }));
+  }
   function collect() {
+    const days = planForSave();
     return {
+      ...(days.length || src.dayPlan?.length ? { dayPlan: days } : {}),
       title: f.title.value.trim(), province: f.province.value,
       jobType: ($("input[name=jobType]:checked", f) || {}).value || "",
       docNo: f.docNo.value.trim(), status: f.status.value,
@@ -1254,6 +1283,7 @@ function viewJobForm(id) {
     $$("input[name=tripMode]", f).forEach((r) => (r.checked = r.value === (d.tripMode === "daytrip" ? "daytrip" : "overnight")));
     selEmps = new Set(d.employeeIds || []);
     lead = { uid: d.leadUid || "", name: d.leadName || "" }; drawLead();
+    plan = [...(d.dayPlan || [])]; planKey = ""; drawPlan();
   }
   fill(src);
 
@@ -1443,6 +1473,7 @@ function viewJobForm(id) {
     $("#saveSum").innerHTML = `<b>${esc(t || "ยังไม่ใส่ชื่องาน")}</b><br>${s ? `${fmtDate(s)} · ${n} วัน` : "ยังไม่เลือกวัน"} · ${emps.length} คน`;
     $$(".jf-sec.invalid", f).forEach((x) => x.classList.remove("invalid"));
     // กรอกครบแล้วให้หัวข้อเป็นสีเขียว
+    drawPlan();
     const done = { "sec-title": !!t && !!f.province.value, "sec-type": !!jt, "sec-date": !!f.startDate.value && !!f.endDate.value && !!f.departTime.value, "sec-emp": emps.length > 0, "sec-detail": !!f.detail.value.trim() };
     Object.entries(done).forEach(([k, v]) => $("#" + k).classList.toggle("done", v));
     saveDraft();
