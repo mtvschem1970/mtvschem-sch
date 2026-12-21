@@ -1647,6 +1647,19 @@ function viewSchedule(id) {
   };
   let timer = 0;
   const later = () => { dirty = true; clearTimeout(timer); timer = setTimeout(preview, 250); };
+  // เวลาเริ่มต่อจากเวลาจบของขั้นก่อนหน้าให้เอง เฉพาะเมื่อเป็นวันเดียวกัน (ขั้นแรกของวันกรอกเอง) · พิมพ์แก้แล้วจะไม่ทับอีก
+  const linked = (i) => (i > 0 && Math.floor(rows[i - 1].e / 2) === Math.floor(rows[i].s / 2) ? rows[i - 1].te : "");
+  rows.forEach((r, i) => (r.auto = !r.ts || r.ts === linked(i)));
+  const relink = (i) => {
+    const r = rows[i];
+    if (!r || !r.auto) return;
+    const ts = linked(i);
+    if (ts === r.ts) return;
+    const d1 = Math.floor(r.s / 2), d2 = Math.floor(r.e / 2);
+    r.ts = ts; setSlots(r, d1, d2);
+    const inp = $(`#schRows .sch-row[data-i="${i}"] [data-f="ts"]`);
+    if (inp) inp.value = ts;
+  };
   function drawRows() {
     const box = $("#schRows"); if (!box) return;
     box.innerHTML = rows.map((r, i) => `<div class="sch-row" data-i="${i}">
@@ -1663,18 +1676,20 @@ function viewSchedule(id) {
           const d1El = $('[data-f="d1"]', el), d2El = $('[data-f="d2"]', el);
           if (f === "ts" || f === "te") r[f] = inp.value;
           if (+d2El.value < +d1El.value) (f === "d2" ? d1El : d2El).value = inp.value;
+          if (f === "ts") r.auto = false;
           setSlots(r, +d1El.value, +d2El.value);
+          if (f !== "ts") { relink(i); relink(i + 1); }
         } else r[f] = inp.value;
         later();
       }));
-      $("[data-del]", el).onclick = () => { rows.splice(i, 1); drawRows(); later(); };
-      $("[data-up]", el).onclick = () => { rows.splice(i - 1, 0, ...rows.splice(i, 1)); drawRows(); later(); };
+      $("[data-del]", el).onclick = () => { rows.splice(i, 1); relink(i); drawRows(); later(); };
+      $("[data-up]", el).onclick = () => { rows.splice(i - 1, 0, ...rows.splice(i, 1)); [i - 1, i, i + 1].forEach(relink); drawRows(); later(); };
     });
   }
   $("#schTitle")?.addEventListener("input", (e) => { title = e.target.value; later(); });
   $("#schAdd")?.addEventListener("click", () => {
     const s = rows.length ? Math.floor(rows[rows.length - 1].e / 2) * 2 : 0;   // วันเดียวกับขั้นก่อนหน้า
-    rows.push({ t: "", note: "", s, e: s + 1, ts: "", te: "", k: "work" }); drawRows(); later();
+    rows.push({ t: "", note: "", s, e: s + 1, ts: "", te: "", k: "work", auto: true }); relink(rows.length - 1); drawRows(); later();
     $$('#schRows [data-f="t"]').pop().focus();
   });
   $("#schSave")?.addEventListener("click", (e) => busy(e.currentTarget, async () => {
