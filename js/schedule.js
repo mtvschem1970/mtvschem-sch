@@ -1,5 +1,5 @@
 // ตารางแผนงาน (Schedule Plan): วาดลง canvas ใช้ทั้งแสดงบนจอ ไฟล์ PDF และรูปสำหรับแชร์
-// แถว: { t: รายละเอียด, note: หมายเหตุตัวแดง, s: ช่องเริ่ม, e: ช่องจบ, k: "work"|"travel" }  (1 วัน = 2 ช่อง เช้า/บ่าย)
+// แถว: { t: รายละเอียด, note: หมายเหตุตัวแดง, s: ช่องเริ่ม, e: ช่องจบ, ts/te: เวลาเริ่ม/จบ, k: "work"|"travel" }  (s,e นับวันละ 2 ครึ่ง · มีเวลาแล้วใช้เวลาวาดแถบ)
 const FONT = "Sarabun, sans-serif";
 const COLORS = { work: "#00a64f", travel: "#ffc000" };
 
@@ -48,7 +48,7 @@ export function drawSchedule({ title, customer, rows, days, dates }) {
     const main = wrap(ctx, r.t, W_TASK - 16).map((s) => [s, "#000"]);
     const note = r.note ? wrap(ctx, r.note, W_TASK - 16).map((s) => [s, "#d40000"]) : [];
     const lines = [...main, ...note];
-    return { r, lines, h: Math.max(28, lines.length * 21 + 8) };
+    return { r, lines, h: Math.max(r.ts || r.te ? 40 : 28, lines.length * 21 + 8) };
   });
   font(22, true);
   const titleLines = wrap(ctx, title, width - PAD * 2);
@@ -84,14 +84,26 @@ export function drawSchedule({ title, customer, rows, days, dates }) {
     font(12); text(dates[d] || "", x + dayW / 2, top + 33, "#444", "center");
   }
   y = top + headH;
+  // แถบสียาวตามเวลาจริง: 1 ช่องวัน = ช่วง 08:00–17:00 (ขยายออกถ้ามีเวลาเช้ากว่า/ดึกกว่านั้น) · ไม่ระบุเวลา = เต็มวัน
+  const mins = (t) => { const [h, m] = String(t).split(":").map(Number); return h * 60 + (m || 0); };
+  const all = rows.flatMap((r) => [r.ts, r.te]).filter(Boolean).map(mins);
+  const lo = Math.min(8 * 60, ...all), hi = Math.max(17 * 60, ...all);
+  const at = (t) => (mins(t) - lo) / (hi - lo);
   body.forEach(({ r, lines, h }, i) => {
     box(PAD, y, W_NO, h); box(xTask, y, W_TASK, h); box(xStart, y, W_DATE, h); box(xEnd, y, W_DATE, h);
     font(15); text(String(i + 1), PAD + W_NO - 8, y + h / 2, "#000", "right");
     lines.forEach(([s, color], n) => text(s, xTask + 8, y + h / 2 + (n - (lines.length - 1) / 2) * 21, color));
     font(13);
-    text(dates[Math.floor(r.s / 2)] || "", xStart + W_DATE / 2, y + h / 2, "#000", "center");
-    text(dates[Math.floor(r.e / 2)] || "", xEnd + W_DATE / 2, y + h / 2, "#000", "center");
-    for (let c = 0; c < days * 2; c++) box(xDay + c * (dayW / 2), y, dayW / 2, h, c >= r.s && c <= r.e ? COLORS[r.k] || COLORS.work : null);
+    [[xStart, r.s, r.ts], [xEnd, r.e, r.te]].forEach(([x, slot, time]) => {
+      font(13); text(dates[Math.floor(slot / 2)] || "", x + W_DATE / 2, y + h / 2 - (time ? 8 : 0), "#000", "center");
+      if (time) { font(12); text(`${time} น.`, x + W_DATE / 2, y + h / 2 + 9, "#1f3a8a", "center"); }
+    });
+    const from = Math.floor(r.s / 2) + (r.ts ? at(r.ts) : (r.s % 2) / 2);
+    const to = Math.floor(r.e / 2) + (r.te ? at(r.te) : r.e % 2 ? 1 : 0.5);
+    ctx.fillStyle = COLORS[r.k] || COLORS.work;
+    const barW = Math.max((to - from) * dayW, 5);
+    ctx.fillRect(Math.min(xDay + from * dayW, xDay + days * dayW - barW), y, barW, h);
+    for (let d = 0; d < days; d++) box(xDay + d * dayW, y, dayW, h);
     y += h;
   });
   return canvas;

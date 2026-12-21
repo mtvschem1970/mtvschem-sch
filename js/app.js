@@ -1062,8 +1062,10 @@ async function copyJobText(j) {
 // ถ้างานมีตารางแผนงานแล้ว ตารางคือข้อมูลหลัก แผนรายวันสร้างจากตารางเสมอ (กรอกที่เดียว ไม่ซ้ำซ้อน)
 function planFromSchedule(rows, dates) {
   const out = dates.slice(0, 31).map((_, d) => rows.filter((r) => r.t && r.s <= d * 2 + 1 && r.e >= d * 2).map((r) => {
-    const am = r.s <= d * 2, pm = r.e >= d * 2 + 1;
-    return (am && pm ? "" : am ? "เช้า: " : "บ่าย: ") + r.t + (r.note ? ` (${r.note})` : "");
+    const first = d === Math.floor(r.s / 2), last = d === Math.floor(r.e / 2);
+    const a = first ? r.ts || "" : "", b = last ? r.te || "" : "";
+    const when = a && b ? `${a}–${b} น. ` : a ? `${first && last ? "" : "ตั้งแต่ "}${a} น. ` : b ? `ถึง ${b} น. ` : "";
+    return when + r.t + (r.note ? ` (${r.note})` : "");
   }).join("\n"));
   return out.some((t) => t) ? out : [];
 }
@@ -1601,7 +1603,7 @@ function viewSchedule(id) {
   const j = findJob(id);
   if (!j) return notFound();
   const edit = can.edit();
-  const rows = (j.schedule || []).map((r) => ({ t: r.t || "", note: r.note || "", s: r.s || 0, e: r.e || 0, k: r.k === "travel" ? "travel" : "work" }));
+  const rows = (j.schedule || []).map((r) => ({ t: r.t || "", note: r.note || "", s: r.s || 0, e: r.e || 0, ts: r.ts || "", te: r.te || "", k: r.k === "travel" ? "travel" : "work" }));
   const workDays = jobDates(j), jobDays = workDays.length || 1;
   const days = Math.min(Math.max(jobDays, ...rows.map((r) => Math.floor(r.e / 2) + 1)), 31);
   let title = j.scheduleTitle ?? (j.detail || "").split("\n")[0];
@@ -1609,13 +1611,18 @@ function viewSchedule(id) {
   let seeded = false;
   if (edit && !rows.length) {
     rows.push(...(j.dayPlan || []).slice(0, days).flatMap((t, d) => String(t || "").split("\n").map((x) => x.trim()).filter(Boolean)
-      .map((x) => ({ t: x, note: "", s: d * 2, e: d * 2 + 1, k: x.startsWith("เดินทาง") ? "travel" : "work" }))));
+      .map((x) => ({ t: x, note: "", s: d * 2, e: d * 2 + 1, ts: "", te: "", k: x.startsWith("เดินทาง") ? "travel" : "work" }))));
     seeded = rows.length > 0;
   }
   let dirty = seeded;
   const customer = [j.title, j.province ? "จ." + j.province : ""].filter(Boolean).join("  ");
   const dates = Array.from({ length: days }, (_, i) => (workDays[i] ? (j.workDates?.length ? TH_DOW[parseIso(workDays[i]).getDay()] + " " : "") + shortDay(workDays[i]) : ""));
-  const slots = (sel) => Array.from({ length: days * 2 }, (_, i) => opt(i, `วันที่ ${Math.floor(i / 2) + 1}${dates[Math.floor(i / 2)] ? ` (${dates[Math.floor(i / 2)]})` : ""} ${i % 2 ? "บ่าย" : "เช้า"}`, sel)).join("");
+  const dayOpts = (sel) => Array.from({ length: days }, (_, i) => opt(i, `วันที่ ${i + 1}${dates[i] ? ` (${dates[i]})` : ""}`, sel)).join("");
+  // ตารางมีวันละ 2 ช่อง: เวลาใช้กำหนดว่าจะระบายครึ่งแรก (ก่อนเที่ยง) ครึ่งหลัง หรือทั้งวัน
+  const setSlots = (r, d1, d2) => {
+    r.s = d1 * 2 + (r.ts >= "12:00" ? 1 : 0);
+    r.e = Math.max(r.s, d2 * 2 + (r.te && r.te <= "12:00" ? 0 : 1));
+  };
 
   view.innerHTML = `
     <a class="back" href="#/job/${esc(id)}">← กลับ</a>
@@ -1645,16 +1652,19 @@ function viewSchedule(id) {
     box.innerHTML = rows.map((r, i) => `<div class="sch-row" data-i="${i}">
       <div class="sch-head"><b>${i + 1}</b><input data-f="t" value="${esc(r.t)}" placeholder="รายละเอียดงาน">
         <button type="button" class="btn sm" data-up ${i ? "" : "disabled"} aria-label="เลื่อนขึ้น">↑</button><button type="button" class="btn sm" data-del aria-label="ลบขั้นตอน">✕</button></div>
-      <div class="sch-when"><label>เริ่ม<select data-f="s">${slots(r.s)}</select></label><label>ถึง<select data-f="e">${slots(r.e)}</select></label><label>ชนิด<select data-f="k">${opt("work", "ทำงาน (เขียว)", r.k)}${opt("travel", "เดินทาง (เหลือง)", r.k)}</select></label></div>
+      <div class="sch-when"><label>วันเริ่ม<select data-f="d1">${dayOpts(Math.floor(r.s / 2))}</select></label><label>เวลาเริ่ม<input type="time" data-f="ts" value="${esc(r.ts)}"></label><label>วันจบ<select data-f="d2">${dayOpts(Math.floor(r.e / 2))}</select></label><label>เวลาจบ<input type="time" data-f="te" value="${esc(r.te)}"></label><label>ชนิด<select data-f="k">${opt("work", "ทำงาน (เขียว)", r.k)}${opt("travel", "เดินทาง (เหลือง)", r.k)}</select></label></div>
       <input data-f="note" value="${esc(r.note)}" placeholder="หมายเหตุตัวแดง (ไม่บังคับ)">
     </div>`).join("");
     $$(".sch-row", box).forEach((el) => {
       const i = +el.dataset.i, r = rows[i];
       $$("[data-f]", el).forEach((inp) => inp.addEventListener("input", () => {
         const f = inp.dataset.f;
-        r[f] = f === "s" || f === "e" ? Number(inp.value) : inp.value;
-        if (f === "s" && r.e < r.s) { r.e = r.s; $('[data-f="e"]', el).value = r.e; }
-        if (f === "e" && r.e < r.s) { r.s = r.e; $('[data-f="s"]', el).value = r.s; }
+        if (["d1", "d2", "ts", "te"].includes(f)) {
+          const d1El = $('[data-f="d1"]', el), d2El = $('[data-f="d2"]', el);
+          if (f === "ts" || f === "te") r[f] = inp.value;
+          if (+d2El.value < +d1El.value) (f === "d2" ? d1El : d2El).value = inp.value;
+          setSlots(r, +d1El.value, +d2El.value);
+        } else r[f] = inp.value;
         later();
       }));
       $("[data-del]", el).onclick = () => { rows.splice(i, 1); drawRows(); later(); };
@@ -1663,12 +1673,14 @@ function viewSchedule(id) {
   }
   $("#schTitle")?.addEventListener("input", (e) => { title = e.target.value; later(); });
   $("#schAdd")?.addEventListener("click", () => {
-    const s = rows.length ? Math.min(rows[rows.length - 1].e + 1, days * 2 - 1) : 0;
-    rows.push({ t: "", note: "", s, e: s, k: "work" }); drawRows(); later();
+    const s = rows.length ? Math.floor(rows[rows.length - 1].e / 2) * 2 : 0;   // วันเดียวกับขั้นก่อนหน้า
+    rows.push({ t: "", note: "", s, e: s + 1, ts: "", te: "", k: "work" }); drawRows(); later();
     $$('#schRows [data-f="t"]').pop().focus();
   });
   $("#schSave")?.addEventListener("click", (e) => busy(e.currentTarget, async () => {
-    const list = rows.map((r) => ({ t: r.t.trim(), note: r.note.trim(), s: r.s, e: r.e, k: r.k })).filter((r) => r.t);
+    const list = rows.map((r) => ({ t: r.t.trim(), note: r.note.trim(), s: r.s, e: r.e, ts: r.ts, te: r.te, k: r.k })).filter((r) => r.t);
+    const bad = list.findIndex((r) => r.ts && r.te && Math.floor(r.s / 2) === Math.floor(r.e / 2) && r.te < r.ts);
+    if (bad >= 0) { toast(`ขั้นตอน “${list[bad].t}” เวลาจบก่อนเวลาเริ่ม`, "error"); return; }
     await saveJob(id, { schedule: list, scheduleTitle: title.trim(), dayPlan: planFromSchedule(list, workDays), updatedAt: new Date().toISOString(), updatedBy: state.user.name });
     dirty = false; toast("บันทึกตารางแผนงานแล้ว");
   }));
