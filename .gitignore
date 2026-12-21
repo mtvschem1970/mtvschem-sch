@@ -14,3 +14,7 @@ node_modules/
 
 # data import files (contain staff phone numbers and customer names - never publish)
 mtvschem-import*.json
+
+# กุญแจลับ service account ห้ามขึ้น GitHub
+*firebase-adminsdk*.json
+*service-account*.json

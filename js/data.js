@@ -1,4 +1,4 @@
-﻿// ชั้นข้อมูล: หน้าเว็บเรียกผ่าน `api` อย่างเดียว
+// ชั้นข้อมูล: หน้าเว็บเรียกผ่าน `api` อย่างเดียว
 // - โหมด firebase : เมื่อกรอก js/config.js แล้ว → Firebase Auth + Cloud Firestore
 // - โหมด demo     : ยังไม่กรอก config → เก็บใน localStorage ของเบราว์เซอร์ (ไว้ทดลองหน้าบ้าน)
 //
@@ -26,7 +26,28 @@ async function createFirebaseApi(cfg) {
   catch (e) { console.warn("local cache unavailable, using memory only", e); db = fsMod.getFirestore(app); }
   const { collection, getDocs, getDoc, doc, addDoc, setDoc, updateDoc, deleteDoc, onSnapshot, query, where, orderBy, limit, serverTimestamp } = fsMod;
 
+  // แจ้งเตือนบนมือถือ: ลงทะเบียนเครื่องนี้ แล้วเก็บ token ไว้ที่บัญชีตัวเอง (users/{uid}.fcmTokens)
+  const TOKEN_KEY = "mtvschem_fcm_token";
+  async function enablePush(vapidKey) {
+    const msg = await import(`${base}/firebase-messaging.js`);
+    if (!(await msg.isSupported())) throw new Error("unsupported");
+    const reg = await navigator.serviceWorker.register("sw.js");
+    await navigator.serviceWorker.ready;
+    const token = await msg.getToken(msg.getMessaging(app), { vapidKey, serviceWorkerRegistration: reg });
+    if (!token) throw new Error("no-token");
+    await updateDoc(doc(db, "users", auth.currentUser.uid), { fcmTokens: fsMod.arrayUnion(token) });
+    localStorage.setItem(TOKEN_KEY, token);
+  }
+  // ออกจากระบบแล้วเครื่องนี้ต้องไม่ได้รับแจ้งเตือนของบัญชีเดิมอีก
+  async function dropPushToken() {
+    const token = localStorage.getItem(TOKEN_KEY);
+    if (!token || !auth.currentUser) return;
+    try { await updateDoc(doc(db, "users", auth.currentUser.uid), { fcmTokens: fsMod.arrayRemove(token) }); } catch (e) { console.warn(e); }
+    localStorage.removeItem(TOKEN_KEY);
+  }
+
   return {
+    enablePush,
     // cb(user|null, errorMessage?)
     onAuthChange(cb) {
       authMod.onAuthStateChanged(auth, async (u) => {
@@ -50,6 +71,7 @@ async function createFirebaseApi(cfg) {
     login: (email, pw) => authMod.signInWithEmailAndPassword(auth, email, pw),
     // ออกจากระบบ: ล้างแคชข้อมูลในเครื่องด้วย (กันข้อมูลค้างบนเครื่องร่วม) แล้วโหลดหน้าใหม่
     async logout() {
+      await dropPushToken();
       await authMod.signOut(auth);
       try { await fsMod.terminate(db); await fsMod.clearIndexedDbPersistence(db); } catch (e) { console.warn("clear cache failed", e); }
       location.reload();

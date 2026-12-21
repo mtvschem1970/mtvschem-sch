@@ -1,5 +1,5 @@
 import { api, MODE } from "./data.js";
-import { DRIVE_UPLOAD_URL } from "./config.js";
+import { DRIVE_UPLOAD_URL, NOTIFY_URL, PUSH_VAPID_KEY } from "./config.js";
 import { PROVINCES, JOB_TYPES, LEGACY_JOB_TYPES, typeHiddenInList, typeColor, typeEmoji, STATUSES, TEAMS, ROLES, COURSES, TRAINING_STATUS, DETAIL_SNIPPETS, LEVELS, XP_EXCLUDE_TYPES, DEFAULT_JOB_TYPES, DEFAULT_SNIPPETS, DEFAULT_STATUSES, CORE_STATUS_KEYS, statusText, applySettings, PHOTO_PHASES, MAX_PHOTOS, WASH_ITEMS, DEFAULT_WASH_ITEMS, CHEMICALS } from "./constants.js";
 
 /* ================================================================ helpers */
@@ -158,9 +158,9 @@ const AUDIT_FIELDS = {
   title: "ชื่องาน/ลูกค้า", province: "จังหวัด", jobType: "ประเภทงาน", docNo: "เลขที่เอกสาร", status: "สถานะ", statusReason: "เหตุผล",
   startDate: "วันที่ไป", endDate: "วันที่กลับ", departTime: "เวลานัดออกเดินทาง", headcount: "จำนวนคน", detail: "รายละเอียดงาน", employeeIds: "พนักงาน",
   actualDays: "จำนวนวันจริง", actualHeadcount: "จำนวนคนจริง", workStart: "เริ่มงานจริง", workEnd: "จบงานจริง", issues: "ปัญหา/หมายเหตุ", estCost: "ค่าใช้จ่ายโดยประมาณ",
-  empRanges: "ช่วงวันที่ของพนักงานแต่ละคน", transfers: "ประวัติการโอนคน", urgent: "งานด่วน/แทรก", tripMode: "รูปแบบการเดินทาง", gpsLat: "พิกัด (ละติจูด)", gpsLng: "พิกัด (ลองจิจูด)", washCounts: "อุปกรณ์ที่ล้าง", washUse: "น้ำ/เคมีที่ใช้ล้าง", photos: "รูปประกอบ", driveFolderUrl: "โฟลเดอร์รูป",
+  empRanges: "ช่วงวันที่ของพนักงานแต่ละคน", transfers: "ประวัติการโอนคน", urgent: "งานด่วน/แทรก", tripMode: "รูปแบบการเดินทาง", gpsLat: "พิกัด (ละติจูด)", gpsLng: "พิกัด (ลองจิจูด)", washCounts: "อุปกรณ์ที่ล้าง", washUse: "น้ำ/เคมีที่ใช้ล้าง", photos: "รูปประกอบ", driveFolderUrl: "โฟลเดอร์รูป", leadName: "หัวหน้างานจัดทีม",
 };
-const AUDIT_SKIP = new Set(["updatedAt", "updatedBy", "createdAt", "createdBy", "reportedAt", "reportedBy"]);
+const AUDIT_SKIP = new Set(["leadUid", "updatedAt", "updatedBy", "createdAt", "createdBy", "reportedAt", "reportedBy"]);
 const AUDIT_ACTIONS = { create: "สร้างงาน", update: "แก้ไขแผนงาน", report: "บันทึก Report", delete: "ลบงาน", import: "นำเข้าข้อมูล", backup: "สำรองข้อมูล", restore: "กู้คืนข้อมูล", transfer: "โอนคนระหว่างงาน" };
 function auditVal(k, v) {
   if (v == null || v === "") return "-";
@@ -435,6 +435,43 @@ const spanNote = (j, eid) => {
 };
 const overlaps =(a, b) => a.startDate <= (b.endDate || b.startDate) && b.startDate <= (a.endDate || a.startDate);
 
+/* ================================================================ มอบหัวหน้างานจัดทีม + แจ้งเตือน */
+// งานที่แอดมินมอบให้หัวหน้างานแล้วแต่ยังไม่มีรายชื่อพนักงาน
+const waitingTeam = (j) => !!j.leadUid && !(j.employeeIds || []).length && !["cancelled", "postponed"].includes(j.status) && (j.endDate || j.startDate) >= today();
+let plannerList = null;   // รายชื่อหัวหน้างาน (แอดมินอ่านได้เท่านั้น)
+async function loadPlanners() {
+  if (!plannerList) plannerList = (await api.list("users")).filter((u) => u.role === "planner" && u.active !== false).map((u) => ({ id: u.id, name: u.name || u.username || "-" })).sort((a, b) => a.name.localeCompare(b.name, "th"));
+  return plannerList;
+}
+const pushReady = () => MODE === "firebase" && !!PUSH_VAPID_KEY;
+async function notifyLead(jobId) {
+  if (!NOTIFY_URL || MODE !== "firebase") return void setTimeout(() => toast("บันทึกแล้ว · ยังไม่ได้ตั้งค่าแจ้งเตือน กรุณาแจ้งหัวหน้างานเอง"), 1800);
+  try {
+    const idToken = await api.getIdToken();
+    const res = await fetch(NOTIFY_URL, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ idToken, jobId }), redirect: "follow" });
+    const r = await res.json();
+    if (r.ok) toast("แจ้งเตือนหัวหน้างานแล้ว");
+    else toast(r.error === "no device" ? "หัวหน้างานคนนี้ยังไม่ได้เปิดรับแจ้งเตือน กรุณาแจ้งเอง" : "ส่งแจ้งเตือนไม่สำเร็จ กรุณาแจ้งหัวหน้างานเอง", "error");
+  } catch (e) { console.warn(e); toast("ส่งแจ้งเตือนไม่สำเร็จ กรุณาแจ้งหัวหน้างานเอง", "error"); }
+}
+// กล่องด้านบนหน้าแผนงาน/ข้อมูลรวม: งานรอจัดทีม และปุ่มเปิดรับแจ้งเตือน (หัวหน้างาน)
+function drawTeamBox() {
+  const el = $("#teamBox"); if (!el) return;
+  if (!can.edit()) { el.innerHTML = ""; return; }
+  const mine = state.jobs.filter((j) => waitingTeam(j) && (can.admin() || j.leadUid === state.user.uid)).sort((a, b) => a.startDate.localeCompare(b.startDate));
+  const perm = "Notification" in window ? Notification.permission : "none";
+  const ask = role() === "planner" && pushReady() && perm !== "granted";
+  el.innerHTML = (ask ? `<div class="push-ask"><span>${perm === "none" ? "iPhone: กดแชร์ → เพิ่มไปยังหน้าจอโฮม แล้วเปิดจากไอคอนเพื่อรับแจ้งเตือน" : perm === "denied" ? "เครื่องนี้ปิดการแจ้งเตือนไว้ เปิดได้ในการตั้งค่าของเบราว์เซอร์" : "รับแจ้งเตือนเมื่อมีงานรอคุณจัดทีม"}</span>${perm === "default" ? `<button type="button" class="btn primary big" id="pushOn">เปิดรับแจ้งเตือน</button>` : ""}</div>` : "")
+    + (mine.length ? `<div class="team-wait"><b>${can.admin() ? "งานรอหัวหน้างานจัดทีม" : "งานรอคุณจัดทีม"} (${mine.length})</b>${mine.slice(0, 8).map((j) => `<a href="#/job/${esc(j.id)}/edit"><span>${esc(fmtRange(j.startDate, j.endDate))}</span> ${esc(j.title)}${can.admin() ? ` <small>· ${esc(j.leadName || "")}</small>` : ""}</a>`).join("")}</div>` : "");
+  $("#pushOn")?.addEventListener("click", async (e) => {
+    const btn = e.currentTarget;
+    if ((await Notification.requestPermission()) !== "granted") return drawTeamBox();
+    btn.disabled = true;
+    try { await api.enablePush(PUSH_VAPID_KEY); toast("เปิดรับแจ้งเตือนบนเครื่องนี้แล้ว"); drawTeamBox(); }
+    catch (err) { console.warn(err); toast("เปิดแจ้งเตือนไม่สำเร็จ: " + (err.code || err.message), "error"); btn.disabled = false; }
+  });
+}
+
 /* ================================================================ 1) ข้อมูลรวม */
 const MISS = { doc: "เลขที่เอกสาร", staff: "รายชื่อพนักงาน", type: "ประเภทงาน", prov: "จังหวัด", detail: "รายละเอียดงาน", report: "Report หลังจบงาน" };
 // ข้อมูลที่ยังกรอกไม่ครบ (ไม่นับวันหยุด / งานยกเลิก / งานเลื่อน)
@@ -465,6 +502,7 @@ function viewJobs() {
       ${state.user.employeeId ? `<label class="chk"><input type="checkbox" id="fmine" ${jf.mine ? "checked" : ""}> งานของฉัน</label>` : "<span></span>"}
       </div></details>
     </div>
+    <div id="teamBox"></div>
     <div id="oldNote"></div>
     <div id="jobList"></div>
     <div id="selBar" class="sel-bar" hidden></div>`;
@@ -532,11 +570,13 @@ function jobCard(j) {
     tr.short ? `<span class="jc-trip ${tr.kind}">${tr.short}</span>` : "",
     j.reportedAt ? `<span>✓ มี Report</span>` : "",
   ].filter(Boolean).join("");
+  if (waitingTeam(j)) warn.splice(warn.indexOf(MISS.staff), warn.includes(MISS.staff) ? 1 : 0);
   return `<div class="job-item ${phase}${sel ? " selecting" : ""}${sel && jf.sel.has(j.id) ? " picked" : ""}" data-id="${id}" style="--c:${typeColor(j.jobType)}">${phase ? `<div class="ph-band">${phase === "ph-done" ? "เสร็จแล้ว" : "กำลังทำงานอยู่"}</div>` : ""}<a class="job-card ${esc(j.status)}" href="#/job/${id}">
     <div class="jc-top"><span class="jc-date">${fmtRange(j.startDate, j.endDate)}${j.departTime ? ` · นัด ${esc(j.departTime)} น.` : ""}</span><span class="jc-pills">${pills}</span></div>
     <div class="jc-title"><span>${esc(j.title)}</span></div>
     ${j.detail ? `<div class="jc-detail">${esc(j.detail)}</div>` : ""}
     ${meta ? `<div class="jc-meta">${meta}</div>` : ""}
+    ${waitingTeam(j) ? `<div class="jc-warn">⏳ รอ ${esc(j.leadName || "หัวหน้างาน")} จัดทีม</div>` : ""}
     ${warn.length ? `<div class="jc-warn">⚠ ยังไม่มี: ${warn.join(" · ")}</div>` : ""}
   </a>${acts}</div>`;
 }
@@ -629,6 +669,7 @@ async function applyBulkEdit(jobs, patch) {
     renderJobList();
   });
 }function renderJobList() {
+  drawTeamBox();
   renderOldNote();
   const list = filteredJobs(), per = 20, pages = Math.max(1, Math.ceil(list.length / per));
   jf.page = Math.min(jf.page, pages);
@@ -859,7 +900,9 @@ function viewCalendar() {
   view.innerHTML = `
     <div class="page-head"><h1>รายละเอียดการทำงาน</h1>${can.edit() ? `<a class="btn primary" href="#/job/new">+ เพิ่มงาน</a>` : ""}</div>
     <div class="legend">${JOB_TYPES.map((t) => `<span><i style="background:${t.color}"></i>${esc(t.name)}</span>`).join("")}</div>
+    <div id="teamBox"></div>
     <div class="panel cal-panel"><div id="cal"></div></div>`;
+  drawTeamBox();
   if (!window.FullCalendar) { $("#cal").innerHTML = `<div class="empty">โหลดปฏิทินไม่ได้ (ตรวจสอบอินเทอร์เน็ต)</div>`; return; }
   const mobile = innerWidth < 700;
   calendar = new FullCalendar.Calendar($("#cal"), {
@@ -913,6 +956,7 @@ function viewJobDetail(id) {
         <div><dt>เวลานัดออกเดินทาง</dt><dd>${j.departTime ? esc(j.departTime) + " น." : "-"}</dd></div>
         <div><dt>จังหวัด</dt><dd>${esc(j.province) || "-"}</dd></div>
         <div><dt>เลขที่เอกสาร</dt><dd>${esc(j.docNo) || "-"}</dd></div>
+        ${j.leadName ? `<div><dt>หัวหน้างานจัดทีม</dt><dd>${esc(j.leadName)}${waitingTeam(j) ? ` <span class="muted small">(รอเลือกพนักงาน)</span>` : ""}${waitingTeam(j) && can.admin() ? ` <button type="button" class="btn sm" id="reNotify">แจ้งเตือนอีกครั้ง</button>` : ""}</dd></div>` : ""}
         <div><dt>จำนวนพนักงาน</dt><dd>${j.headcount ?? (j.employeeIds || []).length} คน</dd></div>
       </dl>
       ${j.statusReason ? `<div class="alert ${j.status === "cancelled" ? "bad" : ""}"><b>เหตุผล${STATUSES[j.status]?.label || ""}:</b> ${esc(j.statusReason)}</div>` : ""}
@@ -961,6 +1005,7 @@ function viewJobDetail(id) {
   $("#delJob")?.addEventListener("click", async (e) => { if (await deleteJob(j, e.currentTarget)) location.hash = "#/jobs"; });
   $("#dupJob")?.addEventListener("click", () => { dupSource = j; location.hash = "#/job/new"; });
   $("#copyJob")?.addEventListener("click", () => copyJobText(j));
+  $("#reNotify")?.addEventListener("click", (e) => busy(e.currentTarget, () => notifyLead(id)));
 }
 // ลบงาน (หน้าต่างยืนยันสีแดง) — คืน true ถ้าลบแล้ว
 async function deleteJob(j, btn) {
@@ -1142,7 +1187,8 @@ function viewJobForm(id) {
       ${sec(4, "พนักงาน", `
         <button type="button" class="datebtn" id="empBtn"><span id="empBtnLabel" class="placeholder">แตะเพื่อเลือกพนักงาน</span></button>
         <div id="empSel" class="emp-sel"></div>
-        <div id="busyNote" class="busy-note" hidden></div>`, 'id="sec-emp"')}
+        <div id="busyNote" class="busy-note" hidden></div>
+        ${can.admin() ? `<div class="lead-wrap"><div class="jf-label">ยังไม่รู้จะส่งใคร? มอบหัวหน้างานจัดทีม</div><div id="leadBox" class="lead-box"><span class="muted small">กำลังโหลด…</span></div></div>` : ""}`, 'id="sec-emp"')}
 
       ${sec(5, "รายละเอียดงาน", `
         <button type="button" class="datebtn" id="snipBtn"><span>เลือกจากรายการงานที่ทำบ่อย</span></button>
@@ -1171,6 +1217,15 @@ function viewJobForm(id) {
   /* ---------- อ่าน/เติมค่าในฟอร์ม */
   let selEmps = new Set(src.employeeIds || []);
   const checkedEmps = () => [...selEmps].filter((eid) => findEmp(eid));
+  let lead = { uid: src.leadUid || "", name: src.leadName || "" };
+  const oldLead = id ? src.leadUid || "" : "";
+  function drawLead() {
+    const box = $("#leadBox"); if (!box || !plannerList) return;
+    const list = plannerList.some((p) => p.id === lead.uid) || !lead.uid ? plannerList : [...plannerList, { id: lead.uid, name: lead.name }];
+    box.innerHTML = list.length ? [{ id: "", name: "ไม่มอบ" }, ...list].map((p) => `<label><input type="radio" name="leadPick" value="${esc(p.id)}" ${p.id === lead.uid ? "checked" : ""}><span>${esc(p.name)}</span></label>`).join("") : `<span class="muted small">ยังไม่มีบัญชีหัวหน้างาน (เพิ่มได้ในหน้า ผู้ใช้งาน)</span>`;
+    $$("input[name=leadPick]", box).forEach((r) => r.addEventListener("change", () => { lead = { uid: r.value, name: r.value ? list.find((p) => p.id === r.value).name : "" }; }));
+  }
+  if (can.admin()) loadPlanners().then(drawLead).catch(() => { const box = $("#leadBox"); if (box) box.innerHTML = `<span class="muted small">โหลดรายชื่อหัวหน้างานไม่สำเร็จ</span>`; });
   function collect() {
     return {
       title: f.title.value.trim(), province: f.province.value,
@@ -1180,6 +1235,7 @@ function viewJobForm(id) {
       departTime: f.departTime.value, headcount: numOrNull(f.headcount.value), detail: f.detail.value.trim(),
       statusReason: ["postponed", "cancelled"].includes(f.status.value) ? f.statusReason.value.trim() : "",
       employeeIds: checkedEmps(),
+      ...(can.admin() ? { leadUid: lead.uid, leadName: lead.name } : {}),
       tripMode: daysBetween(f.startDate.value, f.endDate.value || f.startDate.value) > 1 ? ($("input[name=tripMode]:checked", f) || {}).value || "overnight" : "",
     };
   }
@@ -1197,6 +1253,7 @@ function viewJobForm(id) {
     f.headcount.value = d.headcount ?? "";
     $$("input[name=tripMode]", f).forEach((r) => (r.checked = r.value === (d.tripMode === "daytrip" ? "daytrip" : "overnight")));
     selEmps = new Set(d.employeeIds || []);
+    lead = { uid: d.leadUid || "", name: d.leadName || "" }; drawLead();
   }
   fill(src);
 
@@ -1436,6 +1493,7 @@ function viewJobForm(id) {
     if (!id) Object.assign(d, { createdAt: now, createdBy: state.user.name });
     await busy($("button[type=submit]", f), async () => {
       const newId = await saveJob(id, d);
+      if (can.admin() && d.leadUid && d.leadUid !== oldLead && !d.employeeIds.length) notifyLead(newId);
       if (!id) clearDraft();
       toast("บันทึกแผนงานแล้ว"); location.hash = "#/job/" + newId;
     });

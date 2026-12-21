@@ -659,3 +659,17 @@ html[data-theme="dark"] .ia.copy:hover, html[data-theme="dark"] .ia.edit:hover, 
 .btn.share-line, .ia.share-line, html[data-theme="dark"] .btn.share-line, html[data-theme="dark"] .ia.share-line { background: #06a94d; border-color: #06a94d; color: #fff; }
 .btn.share-line:hover, .ia.share-line:hover, html[data-theme="dark"] .ia.share-line:hover { background: #05913f; color: #fff; }
 @media (max-width: 760px) { .page-head > .actions .btn.share-line { grid-column: 1 / -1; } }
+
+/* ---- มอบหัวหน้างานจัดทีม + แจ้งเตือน ---- */
+.lead-wrap { margin-top: .8rem; }
+.lead-box { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .35rem; }
+.lead-box label { position: relative; flex: 1 1 140px; }
+.lead-box input { position: absolute; opacity: 0; inset: 0; cursor: pointer; }
+.lead-box span { display: flex; align-items: center; justify-content: center; min-height: 48px; padding: .35rem .6rem; border: 2px solid var(--line, #cbd5e1); border-radius: 10px; background: var(--card); text-align: center; }
+.lead-box input:checked + span { border-color: #2563eb; background: rgba(37, 99, 235, .10); font-weight: 700; }
+.lead-box input:focus-visible + span { outline: 3px solid rgba(37, 99, 235, .4); }
+.team-wait, .push-ask { border: 2px solid #d97706; border-radius: 12px; background: var(--card); padding: .7rem .9rem; margin-bottom: .8rem; }
+.team-wait { display: grid; gap: .1rem; }
+.team-wait a { display: block; padding: .55rem 0; border-top: 1px solid var(--line); color: inherit; text-decoration: none; }
+.team-wait a span { font-weight: 700; margin-right: .3rem; }
+.push-ask { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .6rem; }
