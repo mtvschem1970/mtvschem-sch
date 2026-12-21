@@ -15,7 +15,7 @@ export const firebaseConfig = {
 // แจ้งเตือนหัวหน้างานบนมือถือ (ว่างไว้ = ปิด)
 // PUSH_VAPID_KEY: Firebase Console → Project settings → Cloud Messaging → Web Push certificates (กุญแจสาธารณะ ใส่ในเว็บได้)
 // NOTIFY_URL: ลิงก์ Web App ของ apps-script/notify.gs
-export const PUSH_VAPID_KEY = "";
+export const PUSH_VAPID_KEY = "BLojRhZ5UWPl_IW8MWV0AIA0pVp9xhb-Ibc8szYixZS5sSyFmnb4oBs1sDVuhRoh6Z7KLuC5r-4bYWRU4uLn0k0";
 export const NOTIFY_URL = "";
 
 // ลิงก์ Web App ของ Google Apps Script ที่รับรูปไปเก็บใน Google Drive (ดู apps-script/drive-upload.gs) — ว่างไว้ = ปิดการแนบรูป
