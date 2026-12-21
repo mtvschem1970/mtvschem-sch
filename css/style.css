@@ -654,3 +654,8 @@ html[data-theme="dark"] .ia.copy:hover, html[data-theme="dark"] .ia.edit:hover, 
   .ph-done, .ph-now { --band: 6px; }
 }
 @media (max-width: 760px) { .page-head > .actions .btn { min-height: 44px; } }
+
+/* ปุ่มแชร์ไป LINE (แอดมิน + หัวหน้างาน) */
+.btn.share-line, .ia.share-line, html[data-theme="dark"] .btn.share-line, html[data-theme="dark"] .ia.share-line { background: #06a94d; border-color: #06a94d; color: #fff; }
+.btn.share-line:hover, .ia.share-line:hover, html[data-theme="dark"] .ia.share-line:hover { background: #05913f; color: #fff; }
+@media (max-width: 760px) { .page-head > .actions .btn.share-line { grid-column: 1 / -1; } }

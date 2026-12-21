@@ -53,6 +53,7 @@ const ICON = {
   warn: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l10 18H2L12 3z"/><path d="M12 10v5M12 18v.5"/></svg>`,
   sheet: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h9l4 4v14H6V3z"/><path d="M14 3v5h5M9 12h7M9 15.5h7M9 19h7"/></svg>`,
   pdf: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h9l4 4v14H6V3z"/><path d="M14 3v5h5M9 16h6M9 12.5h6"/></svg>`,
+  share: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12v7h16v-7M12 15V4M8 8l4-4 4 4"/></svg>`,
   check: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>`,
 };
 // กล่องยืนยัน — opts.danger = หน้าต่างสีแดงสำหรับการลบ (ปุ่มใหญ่ กดง่ายบนมือถือ)
@@ -510,13 +511,14 @@ function filteredJobs() {
 }
 function jobCard(j) {
   const n = (j.employeeIds || []).length, id = esc(j.id), tr = tripInfo(j);
-  // ปุ่ม คัดลอก/แก้ไข/ลบ เห็นเฉพาะผู้ดูแลระบบและหัวหน้างาน (จอใหญ่ = ปุ่มไอคอน · มือถือ = ปุ่ม ⋯ เปิดเมนู)
+  // ปุ่ม แชร์/แก้ไข/ลบ เห็นเฉพาะผู้ดูแลระบบและหัวหน้างาน · ปุ่มคัดลอกเห็นเฉพาะผู้ดูแลระบบ (จอใหญ่ = ปุ่มไอคอน · มือถือ = ปุ่ม ⋯ เปิดเมนู)
   const sel = jf.selMode && can.admin();
   const acts = sel ? `<div class="sel-wrap"><span class="sel-mark" aria-hidden="true">${ICON.check}</span></div>` : can.edit() ? `<div class="jc-actions">
-      <button type="button" class="ia copy" data-jc="copy" data-id="${id}" title="คัดลอกไปวางใน LINE" aria-label="คัดลอกไปวางใน LINE">${ICON.copy}<span class="lbl">คัดลอก</span></button>
+      <a class="ia share-line" href="${esc(lineShareUrl(j))}" target="_blank" rel="noopener" title="แชร์ไป LINE" aria-label="แชร์ไป LINE">${ICON.share}<span class="lbl">แชร์ LINE</span></a>
+      ${can.admin() ? `<button type="button" class="ia copy" data-jc="copy" data-id="${id}" title="คัดลอกไปวางใน LINE" aria-label="คัดลอกไปวางใน LINE">${ICON.copy}<span class="lbl">คัดลอก</span></button>` : ""}
       <a class="ia edit" href="#/job/${id}/edit" title="แก้ไข" aria-label="แก้ไข">${ICON.edit}<span class="lbl">แก้ไข</span></a>
       <button type="button" class="ia del" data-jc="del" data-id="${id}" title="ลบ" aria-label="ลบ">${ICON.trash}<span class="lbl">ลบ</span></button>
-    </div><button type="button" class="jc-more" data-jc="more" data-id="${id}" aria-label="เมนูงาน (คัดลอก / แก้ไข / ลบ)">⋯</button>` : "";
+    </div><button type="button" class="jc-more" data-jc="more" data-id="${id}" aria-label="เมนูงาน (แชร์ / แก้ไข / ลบ)">⋯</button>` : "";
   // แถบสถานะบนหัวการ์ด: เลยวันกลับแล้ว = เขียว · อยู่ระหว่างวันไป-วันกลับของวันนี้ = เหลือง (ขอบซ้ายยังเป็นสีประเภทงาน; งานยกเลิก/เลื่อนไม่มีแถบ)
   const td = today(), live = !["cancelled", "postponed"].includes(j.status);
   const phase = !live ? "" : (j.endDate || j.startDate) < td ? "ph-done" : j.startDate <= td ? "ph-now" : "";
@@ -538,17 +540,19 @@ function jobCard(j) {
     ${warn.length ? `<div class="jc-warn">⚠ ยังไม่มี: ${warn.join(" · ")}</div>` : ""}
   </a>${acts}</div>`;
 }
-// เมนูงาน (มือถือ): คัดลอก / แก้ไข / ลบ
+// เมนูงาน (มือถือ): แชร์ / คัดลอก (แอดมิน) / แก้ไข / ลบ
 function openJobMenu(j, btn) {
   const c = openModal(`<h2 style="margin-top:0">${esc(j.title)}</h2><p class="muted small">${esc(fmtRange(j.startDate, j.endDate))}</p>
     <div class="sheet-acts">
-      <button type="button" class="btn big copy" data-m="copy">${ICON.copy}คัดลอกไปวางใน LINE</button>
+      <a class="btn big share-line" data-m="share" href="${esc(lineShareUrl(j))}" target="_blank" rel="noopener">${ICON.share}แชร์ไป LINE</a>
+      ${can.admin() ? `<button type="button" class="btn big copy" data-m="copy">${ICON.copy}คัดลอกไปวางใน LINE</button>` : ""}
       <a class="btn big" href="#/job/${esc(j.id)}/edit">${ICON.edit}แก้ไข</a>
       <button type="button" class="btn big danger" data-m="del">${ICON.trash}ลบ</button>
       <button type="button" class="btn big ghost" data-x>ปิด</button>
     </div>`);
   $("[data-x]", c).onclick = closeModal;
-  $("[data-m=copy]", c).onclick = () => { closeModal(); copyJobText(j); };
+  $("[data-m=share]", c).onclick = () => setTimeout(closeModal, 0);   // รอให้เบราว์เซอร์เปิดลิงก์ก่อนค่อยปิดเมนู
+  $("[data-m=copy]", c)?.addEventListener("click", () => { closeModal(); copyJobText(j); });
   $("[data-m=del]", c).onclick = async () => { closeModal(); if (await deleteJob(j, btn)) renderJobList(); };
 }function renderOldNote() {
   const el = $("#oldNote"); if (!el) return;
@@ -894,7 +898,8 @@ function viewJobDetail(id) {
     <div class="page-head">
       <div><h1>${esc(tTitle(j))}</h1><div class="sub">${statusBadge(j.status)}${docBadge(j)}${typeChip(j.jobType)}</div></div>
       <div class="actions">
-        ${can.edit() ? `<button class="btn big copy" id="copyJob" title="คัดลอกรายละเอียดงาน เพื่อวางใน LINE">${ICON.copy}คัดลอกไปวางใน LINE</button>` : ""}
+        ${can.edit() ? `<a class="btn big share-line" href="${esc(lineShareUrl(j))}" target="_blank" rel="noopener" title="เปิด LINE แล้วเลือกคนหรือกลุ่มที่จะส่ง">${ICON.share}แชร์ไป LINE</a>` : ""}
+        ${can.admin() ? `<button class="btn big copy" id="copyJob" title="คัดลอกรายละเอียดงาน เพื่อวางใน LINE">${ICON.copy}คัดลอกไปวางใน LINE</button>` : ""}
         ${can.report(j) ? `<a class="btn primary" href="#/job/${esc(id)}/report">บันทึก Report</a>` : ""}
         ${can.edit() ? `<a class="btn big" href="#/job/${esc(id)}/edit">${ICON.edit}แก้ไข</a><button class="btn" id="trBtn" title="แบ่งพนักงานไปทำงานอื่นระหว่างงานนี้">โอนคนไปงานอื่น</button>` : ""}${can.admin() ? `<button class="btn" id="auditBtn" title="ใครสร้าง/แก้ไขงานนี้อะไรบ้าง">ประวัติการแก้ไข</button>` : ""}${can.edit() ? `<button class="btn" id="dupJob" title="สร้างงานใหม่จากงานนี้">ทำซ้ำ</button><button class="btn big danger" id="delJob">${ICON.trash}ลบ</button>` : ""}
       </div>
@@ -969,6 +974,8 @@ async function deleteJob(j, btn) {
   if (ok) toast("ลบงานแล้ว");
   return !!ok;
 }
+// ลิงก์แชร์ของ LINE: เปิดแอปให้เลือกเพื่อน/กลุ่ม พร้อมข้อความประกาศงาน (ใช้บนมือถือ · LINE บนคอมไม่รองรับ)
+const lineShareUrl = (j) => "https://line.me/R/share?text=" + encodeURIComponent(jobLineText(j));
 // คัดลอกข้อความประกาศงานเพื่อวางใน LINE
 async function copyJobText(j) {
   const text = jobLineText(j);
